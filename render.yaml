@@ -22,6 +22,10 @@ services:
         value: "50"
       - key: PAY_WHATSAPP
         value: "201158501482"
+      - key: REQUIRE_PAYMENT
+        value: "1"
+      - key: MIN_BUDGET_EGP
+        value: "100"
 
     # مهم: من غير قرص دائم، قاعدة البيانات بتتمسح مع كل نشر.
     # القرص متاح على الخطط المدفوعة. شيل علامة التعليق لو عندك خطة مدفوعة.

@@ -32,23 +32,23 @@ function upsertUser(email, name, role, company, phone) {
   return db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 }
 
-function upsertApp(user, name, platform, website) {
-  const found = db.prepare('SELECT * FROM apps WHERE user_id = ? AND name = ?').get(user.id, name);
+function upsertApp(user, name, platform, website, genre, gameUid) {
+  const found = db.prepare('SELECT * FROM games WHERE user_id = ? AND name = ?').get(user.id, name);
   if (found) return found;
-  const id = uid('app_');
+  const id = uid('game_');
   db.prepare(
-    'INSERT INTO apps (id, user_id, name, platform, package_id, website, api_key, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)'
-  ).run(id, user.id, name, platform, null, website || null, newKey(), 'active', now());
-  console.log('  + تطبيق:', name, '(' + platform + ')');
-  return db.prepare('SELECT * FROM apps WHERE id = ?').get(id);
+    'INSERT INTO games (id, user_id, name, genre, platform, game_uid, website, api_key, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
+  ).run(id, user.id, name, genre || null, platform, gameUid || null, website || null, newKey(), 'active', now());
+  console.log('  + لعبة:', name, '(' + platform + ')');
+  return db.prepare('SELECT * FROM games WHERE id = ?').get(id);
 }
 
 function upsertCampaign(adv, data) {
-  const found = db.prepare('SELECT * FROM campaigns WHERE advertiser_id = ? AND title = ?').get(adv.id, data.title);
+  const found = db.prepare('SELECT * FROM ad_requests WHERE advertiser_id = ? AND title = ?').get(adv.id, data.title);
   if (found) return found;
   const id = uid('cmp_');
   db.prepare(
-    `INSERT INTO campaigns (id, advertiser_id, brand, title, body, image_url, click_url, cta, placement,
+    `INSERT INTO ad_requests (id, advertiser_id, brand, title, body, image_url, click_url, cta, placement,
       budget_cents, contact_name, contact_phone, contact_email, status, admin_note,
       payment_status, payment_method, payment_ref, paid_at, created_at, decided_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
@@ -75,65 +75,66 @@ function upsertCampaign(adv, data) {
     now(),
     data.status === 'pending' ? null : now()
   );
-  console.log('  + حملة:', data.title, '—', data.status);
-  return db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  console.log('  + طلب إعلان:', data.title, '—', data.status);
+  return db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(id);
 }
 
-function distribute(campaign, apps) {
-  const exists = db.prepare('SELECT COUNT(*) AS c FROM campaign_apps WHERE campaign_id = ?').get(campaign.id).c;
+function distribute(campaign, games) {
+  const exists = db.prepare('SELECT COUNT(*) AS c FROM ad_placements WHERE request_id = ?').get(campaign.id).c;
   if (exists) return;
-  const total = apps.reduce((s, a) => s + a.weight, 0);
+  const total = games.reduce((s, a) => s + a.weight, 0);
   const ins = db.prepare(
-    'INSERT INTO campaign_apps (id, campaign_id, app_id, weight, share_percent, status, created_at) VALUES (?,?,?,?,?,?,?)'
+    'INSERT INTO ad_placements (id, request_id, game_id, weight, share_percent, earning_mode, earning_rate, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)'
   );
-  for (const a of apps) {
+  for (const a of games) {
     const share = +((a.weight / total) * 100).toFixed(2);
-    ins.run(uid('ca_'), campaign.id, a.app.id, a.weight, share, 'active', now());
-    console.log('    → توزيع:', a.app.name, 'وزن', a.weight, 'نصيب', share + '%');
+    ins.run(uid('plc_'), campaign.id, a.game.id, a.weight, share, 'percent', share, 'active', now());
+    console.log('    → توزيع:', a.game.name, 'وزن', a.weight, 'نصيب', share + '%');
   }
+  db.prepare("UPDATE ad_requests SET status = 'in_distribution' WHERE id = ? AND status = 'approved'").run(campaign.id);
 }
 
-function seedEvents(campaign, app, days, perDay) {
-  db.prepare("DELETE FROM events WHERE campaign_id = ? AND app_id = ? AND ua = 'seed'").run(campaign.id, app.id);
+function seedEvents(campaign, game, days, perDay) {
+  db.prepare("DELETE FROM events WHERE request_id = ? AND game_id = ? AND ua = 'seed'").run(campaign.id, game.id);
   const ins = db.prepare(
-    'INSERT INTO events (campaign_id, app_id, type, placement, session_id, ip_hash, ua, created_at) VALUES (?,?,?,?,?,?,?,?)'
+    'INSERT INTO events (request_id, game_id, type, placement, session_id, ip_hash, ua, created_at) VALUES (?,?,?,?,?,?,?,?)'
   );
   for (let d = days; d >= 0; d--) {
     const base = Date.now() - d * 864e5;
     const imp = Math.max(1, Math.round(perDay * (0.65 + Math.random() * 0.7)));
     for (let i = 0; i < imp; i++) {
-      ins.run(campaign.id, app.id, 'impression', campaign.placement, 'seed_' + i, 'seed', 'seed',
+      ins.run(campaign.id, game.id, 'impression', campaign.placement, 'seed_' + i, 'seed', 'seed',
         new Date(base - Math.random() * 8 * 3600 * 1000).toISOString());
     }
     const clicks = Math.max(0, Math.round(imp * (0.03 + Math.random() * 0.05)));
     for (let i = 0; i < clicks; i++) {
-      ins.run(campaign.id, app.id, 'click', campaign.placement, 'seed_' + i, 'seed', 'seed',
+      ins.run(campaign.id, game.id, 'click', campaign.placement, 'seed_' + i, 'seed', 'seed',
         new Date(base - Math.random() * 8 * 3600 * 1000).toISOString());
     }
   }
 }
 
 function rebuildPayouts(campaign) {
-  const dist = db.prepare('SELECT * FROM campaign_apps WHERE campaign_id = ?').all(campaign.id);
+  const dist = db.prepare('SELECT * FROM ad_placements WHERE request_id = ?').all(campaign.id);
   const paid = new Set(
-    db.prepare("SELECT app_id FROM payouts WHERE campaign_id = ? AND status='paid'").all(campaign.id).map((r) => r.app_id)
+    db.prepare("SELECT game_id FROM earnings_ledger WHERE request_id = ? AND status='paid'").all(campaign.id).map((r) => r.game_id)
   );
-  db.prepare("DELETE FROM payouts WHERE campaign_id = ? AND status='pending'").run(campaign.id);
+  db.prepare("DELETE FROM earnings_ledger WHERE request_id = ? AND status='due'").run(campaign.id);
   for (const d of dist) {
-    if (paid.has(d.app_id)) continue;
-    const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id);
-    if (!app) continue;
+    if (paid.has(d.game_id)) continue;
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(d.game_id);
+    if (!game) continue;
     const appPool = Math.round((campaign.budget_cents * (100 - PLATFORM_SHARE_PERCENT)) / 100);
     const amount = Math.round((appPool * d.share_percent) / 100);
     const stats = db.prepare(
       `SELECT
-        (SELECT COUNT(*) FROM events e WHERE e.campaign_id=? AND e.app_id=? AND e.type='impression') AS impressions,
-        (SELECT COUNT(*) FROM events e WHERE e.campaign_id=? AND e.app_id=? AND e.type='click') AS clicks`
-    ).get(campaign.id, d.app_id, campaign.id, d.app_id);
+        (SELECT COUNT(*) FROM events e WHERE e.request_id=? AND e.game_id=? AND e.type='impression') AS impressions,
+        (SELECT COUNT(*) FROM events e WHERE e.request_id=? AND e.game_id=? AND e.type='click') AS clicks`
+    ).get(campaign.id, d.game_id, campaign.id, d.game_id);
     db.prepare(
-      `INSERT INTO payouts (id, campaign_id, app_id, publisher_id, amount_cents, impressions, clicks, status, created_at)
-       VALUES (?,?,?,?,?,?,?,'pending',?)`
-    ).run(uid('pay_'), campaign.id, d.app_id, app.user_id, amount, stats.impressions, stats.clicks, now());
+      `INSERT INTO earnings_ledger (id, request_id, game_id, publisher_id, amount_cents, impressions, clicks, status, created_at)
+       VALUES (?,?,?,?,?,?,?,'due',?)`
+    ).run(uid('pay_'), campaign.id, d.game_id, game.user_id, amount, stats.impressions, stats.clicks, now());
   }
 }
 
@@ -143,9 +144,9 @@ console.log('بيانات تجريبية...');
 const anas = upsertUser('anas.test@example.com', 'أنس أسامة', 'publisher');
 const mostafa = upsertUser('mostafa.demo@example.com', 'مصطفى حسن', 'publisher');
 
-const samsar = upsertApp(anas, 'سمسار لعيبة', 'web', 'https://samsartrack.pythonanywhere.com/game');
-const blockchain = upsertApp(anas, 'بلوك تشين نيوز', 'android', '');
-const kora = upsertApp(mostafa, 'كورة لايف', 'flutter', '');
+const samsar = upsertApp(anas, 'سمسار لعيبة', 'web', 'https://samsartrack.pythonanywhere.com/game', 'card', 'samsar-game');
+const blockchain = upsertApp(anas, 'بلوك تشين نيوز', 'android', '', 'educational', 'com.anas.chainnews');
+const kora = upsertApp(mostafa, 'كورة لايف', 'flutter', '', 'sports', 'com.kora.live');
 
 /* المعلنون */
 const sport = upsertUser('sport@demo.example', 'محمد فتحي', 'advertiser', 'متجر الرياضة', '01001234567');
@@ -176,7 +177,7 @@ const c2 = upsertCampaign(code, {
   cta: 'احجز مكان',
   placement: 'native_card',
   budget: 3000,
-  status: 'pending',
+  status: 'pending_review',
   payment_status: 'claimed',
   payment_method: 'whatsapp',
   payment_ref: 'CMP-CLAIM',
@@ -205,18 +206,18 @@ const c4 = upsertCampaign(sport, {
   cta: 'اتفرج',
   placement: 'sidebar',
   budget: 1200,
-  status: 'pending',
+  status: 'pending_review',
   payment_status: 'unpaid',
 });
 
 distribute(c1, [
-  { app: samsar, weight: 50 },
-  { app: kora, weight: 30 },
-  { app: blockchain, weight: 20 },
+  { game: samsar, weight: 50 },
+  { game: kora, weight: 30 },
+  { game: blockchain, weight: 20 },
 ]);
 distribute(c3, [
-  { app: samsar, weight: 70 },
-  { app: kora, weight: 30 },
+  { game: samsar, weight: 70 },
+  { game: kora, weight: 30 },
 ]);
 
 seedEvents(c1, samsar, 13, 70);
@@ -230,6 +231,6 @@ rebuildPayouts(c3);
 
 const total = db.prepare("SELECT COUNT(*) AS c FROM events WHERE type='impression'").get().c;
 console.log('خلص ✓ — ظهور تجريبي:', total);
-console.log('دخول صاحب تطبيق: anas.test@example.com / ' + DEMO_PASS);
+console.log('دخول صاحب لعبة: anas.test@example.com / ' + DEMO_PASS);
 console.log('دخول معلن: sport@demo.example / ' + DEMO_PASS);
 console.log('دخول الأدمن: admin@dmp.local / (من ملف .env)');

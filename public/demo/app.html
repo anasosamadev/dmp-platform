@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>تطبيق تجريبي — سمسار لعيبة</title>
+<title>لعبة تجريبي — سمسار لعيبة</title>
 <style>
   :root { --ink:#0e1120; --muted:#6b7185; --brand:#5b4bff; --line:#e6e8f2; }
   * { box-sizing:border-box; margin:0; padding:0; }
@@ -34,11 +34,11 @@
 <div class="wrap">
   <div class="head">
     <div class="logo"><div class="m">⚽</div> سمسار لعيبة</div>
-    <span class="pill">تطبيق تجريبي للتركيب</span>
+    <span class="pill">لعبة تجريبي للتركيب</span>
   </div>
 
   <div class="hint" id="hint">
-    الصفحة دي تطبيق وهمي بيستخدم <b>مكتبة الويب</b> بالظبط زي أي عميل.
+    الصفحة دي لعبة وهمي بيستخدم <b>مكتبة الويب</b> بالظبط زي أي عميل.
     الإعلانات اللي هتشوفها جاية من الـAPI بالمفتاح اللي في الرابط.
   </div>
 
@@ -71,7 +71,7 @@ document.getElementById('cards').innerHTML = DEALS.map((d, i) => `
   </div>`).join('');
 
 if (!KEY) {
-  document.getElementById('hint').innerHTML = 'الصفحة دي محتاجة مفتاح تطبيق. افتحها من لوحة تطبيقك: <b>جرّب في تطبيق تجريبي</b>، أو ضيف <code>?key=dmp_live_...</code> في الرابط.';
+  document.getElementById('hint').innerHTML = 'الصفحة دي محتاجة مفتاح لعبة. افتحها من لوحة لعبتك: <b>جرّب في لعبة تجريبي</b>، أو ضيف <code>?key=dmp_live_...</code> في الرابط.';
 } else {
   const s = document.createElement('script');
   s.src = '/sdk/web/dmp-ads.js';

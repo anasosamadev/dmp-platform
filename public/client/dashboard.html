@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>تطبيقاتي — مصمم يبقى مبرمج</title>
+<title>ألعابي — مصمم يبقى مبرمج</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%235b4bff'/><text x='16' y='22' font-size='14' font-family='monospace' fill='white' text-anchor='middle'>&lt;/&gt;</text></svg>">
 </head>
@@ -14,11 +14,11 @@
       <span class="logo-mark"><span>&lt;/&gt;</span></span>
       مصمم يبقى مبرمج
     </a>
-    <div class="tiny muted" style="padding:0 12px 10px;font-weight:700">لوحة صاحب التطبيق</div>
-    <a class="side-link active" href="/client/dashboard.html"><span class="ic">▦</span> <span>تطبيقاتي</span></a>
+    <div class="tiny muted" style="padding:0 12px 10px;font-weight:700">لوحة صاحب اللعبة</div>
+    <a class="side-link active" href="/client/dashboard.html"><span class="ic">▦</span> <span>ألعابي</span></a>
     <a class="side-link" href="/client/dashboard.html#stats"><span class="ic">◔</span> <span>الأرقام</span></a>
     <a class="side-link" href="/#code"><span class="ic">⌘</span> <span>مكتبات التركيب</span></a>
-    <a class="side-link" href="/demo/app.html"><span class="ic">▶</span> <span>تطبيق تجريبي</span></a>
+    <a class="side-link" href="/demo/app.html"><span class="ic">▶</span> <span>لعبة تجريبية</span></a>
     <div class="side-foot">
       <div class="side-user">
         <div class="avatar" id="avatar">؟</div>
@@ -34,17 +34,17 @@
   <main class="main">
     <div class="page-head">
       <div>
-        <h1>تطبيقاتي</h1>
-        <p>كل تطبيق له مفتاح API ومكان إعلاني مستقل، والأرباح بتتحسب لكل حملة على حدة.</p>
+        <h1>ألعابي</h1>
+        <p>كل لعبة ليها مفتاح ربط ومكان إعلاني مستقل، والأرباح بتتحسب لكل لعبة على حدة حسب قاعدتها.</p>
       </div>
-      <button class="btn" id="addAppBtn">+ إضافة تطبيق</button>
+      <button class="btn" id="addGameBtn">+ إضافة لعبة</button>
     </div>
 
     <div class="stat-grid" id="stats">
-      <div class="card stat"><div class="lbl">التطبيقات</div><div class="val" id="stApps">0</div></div>
-      <div class="card stat"><div class="lbl">مرات الظهور</div><div class="val" id="stImp">0</div><div class="delta">إجمالي كل التطبيقات</div></div>
+      <div class="card stat"><div class="lbl">الألعاب</div><div class="val" id="stGames">0</div></div>
+      <div class="card stat"><div class="lbl">مرات الظهور</div><div class="val" id="stImp">0</div><div class="delta">إجمالي كل الألعاب</div></div>
       <div class="card stat"><div class="lbl">النقرات</div><div class="val" id="stClk">0</div><div class="delta" id="stCtr">CTR —</div></div>
-      <div class="card stat"><div class="lbl">مستحقاتك</div><div class="val" id="stEarn">0</div><div class="delta" id="stEarnPend">—</div></div>
+      <div class="card stat"><div class="lbl">أرباحك</div><div class="val" id="stEarn">0</div><div class="delta" id="stEarnDue">—</div></div>
     </div>
 
     <div class="card" style="margin-bottom:22px">
@@ -56,7 +56,7 @@
       <div class="card-pad"><div class="bars" id="chart"></div></div>
     </div>
 
-    <div id="appsArea">
+    <div id="gamesArea">
       <div class="empty"><div class="big">▦</div><p>بنجهّز حاجاتك...</p></div>
     </div>
   </main>
@@ -64,11 +64,18 @@
 
 <script src="/js/ui.js"></script>
 <script>
-const PLATFORMS = {
-  web: 'موقع / ويب', react: 'React / Next.js', unity: 'Unity (C#)', android: 'Android',
-  flutter: 'Flutter', reactnative: 'React Native', python: 'Python', php: 'PHP', other: 'منصة تانية',
-};
-let apps = [];
+let META = { platforms: [], genres: [] };
+let games = [];
+
+function labelOf(list, key) {
+  const x = (list || []).find((i) => i.key === key);
+  return x ? x.label : (key || '—');
+}
+function gameBadge(g) {
+  if (g.status === 'active') return '<span class="badge badge-ok"><span class="dot"></span> مفعّلة</span>';
+  if (g.status === 'pending_review') return '<span class="badge badge-warn"><span class="dot"></span> بانتظار المراجعة</span>';
+  return '<span class="badge"><span class="dot"></span> موقوفة</span>';
+}
 
 async function boot() {
   const user = await DMP.requireUser('publisher');
@@ -76,129 +83,115 @@ async function boot() {
   document.getElementById('userName').textContent = user.name;
   document.getElementById('userEmail').textContent = user.email;
   document.getElementById('avatar').textContent = DMP.initials(user.name);
+  META = await DMP.api('/api/meta');
   await refresh();
 }
 
 async function refresh() {
-  const [ov, list] = await Promise.all([DMP.api('/api/publisher/overview'), DMP.api('/api/apps')]);
-  apps = list.apps;
+  const [ov, list] = await Promise.all([DMP.api('/api/publisher/overview'), DMP.api('/api/games')]);
+  games = list.games || [];
   const t = ov.totals;
-  document.getElementById('stApps').textContent = DMP.fmt(t.apps);
+  document.getElementById('stGames').textContent = DMP.fmt(t.games);
   document.getElementById('stImp').textContent = DMP.fmt(t.impressions);
   document.getElementById('stClk').textContent = DMP.fmt(t.clicks);
   document.getElementById('stCtr').textContent = 'CTR ' + t.ctr + '%';
   document.getElementById('stEarn').textContent = DMP.egp(t.earnings);
-  document.getElementById('stEarnPend').textContent = 'منها ' + DMP.egp(t.earnings_pending) + ' لسه مستلمة';
+  document.getElementById('stEarnDue').textContent =
+    'مستحق ' + DMP.egp(t.earnings_due) + ' · مدفوع ' + DMP.egp(t.earnings_paid);
   document.getElementById('chart').innerHTML = ov.series.length
     ? DMP.bars(ov.series)
-    : '<p class="small muted">مفيش بيانات لسه — أول ما حملة تتوزع على تطبيقك وتشتغل، الأرقام هتظهر هنا.</p>';
-  renderApps();
+    : '<p class="small muted">مفيش بيانات لسه — أول ما طلب إعلان يتوزع على لعبتك وتشتغل، الأرقام هتظهر هنا.</p>';
+  renderGames();
 }
 
-function renderApps() {
-  const area = document.getElementById('appsArea');
-  if (!apps.length) {
+function renderGames() {
+  const area = document.getElementById('gamesArea');
+  if (!games.length) {
     area.innerHTML = `<div class="card empty">
       <div class="big">＋</div>
-      <h4>لسه مفيش تطبيقات</h4>
-      <p>ضيف أول تطبيق أو لعبة، وهنولّد لك مفتاح API وسطر كود جاهز للتركيب. بعدها الإدارة بتوزّع الحملات على تطبيقك.</p>
-      <button class="btn" onclick="openAdd()">إضافة أول تطبيق</button>
+      <h4>لسه مفيش ألعاب</h4>
+      <p>ضيف أول لعبة (اسمها، نوعها، منصتها، ومعرفها)، وهنولّد لك مفتاح ربط وسطر كود جاهز للتركيب. بعد مراجعة الإدارة تقدر تستقبل إعلانات.</p>
+      <button class="btn" onclick="openAdd()">إضافة أول لعبة</button>
     </div>`;
     return;
   }
-  area.innerHTML = `<div class="apps-grid">${apps.map(a => `
+  area.innerHTML = `<div class="apps-grid">${games.map((g) => `
     <div class="card app-card">
       <div class="top">
         <div class="row" style="gap:12px">
-          <div class="app-ic">${DMP.esc(a.name.charAt(0))}</div>
+          <div class="app-ic">${DMP.esc((g.name || '؟').charAt(0))}</div>
           <div>
-            <h3>${DMP.esc(a.name)}</h3>
-            <div class="tiny muted">${DMP.esc(PLATFORMS[a.platform] || a.platform)}</div>
+            <h3>${DMP.esc(g.name)}</h3>
+            <div class="tiny muted">${DMP.esc(labelOf(META.genres, g.genre))} · ${DMP.esc(labelOf(META.platforms, g.platform))}</div>
           </div>
         </div>
-        ${a.status === 'active'
-          ? '<span class="badge badge-ok"><span class="dot"></span> شغال</span>'
-          : '<span class="badge badge-warn"><span class="dot"></span> موقوف</span>'}
+        ${gameBadge(g)}
       </div>
-      <div class="keybox">
-        <code title="${DMP.esc(a.api_key)}">${DMP.esc(a.api_key)}</code>
-        <button class="icon-btn" title="نسخ المفتاح" onclick="DMP.copy('${a.api_key}', 'المفتاح')">⧉</button>
+      ${g.game_uid ? `<div class="tiny muted mono" style="margin-top:10px">معرف اللعبة: ${DMP.esc(g.game_uid)}</div>` : ''}
+      <div class="row row-between" style="margin-top:14px;gap:8px;flex-wrap:wrap">
+        <div><div class="tiny muted">ظهور</div><b>${DMP.fmt(g.impressions)}</b></div>
+        <div><div class="tiny muted">نقرات</div><b>${DMP.fmt(g.clicks)}</b></div>
+        <div><div class="tiny muted">إعلانات شغالة</div><b>${DMP.fmt(g.placements_count)}</b></div>
+        <div><div class="tiny muted">أرباحك</div><b>${DMP.egp(g.earnings)}</b></div>
       </div>
-      <div class="meta">
-        <span><b>${DMP.fmt(a.impressions)}</b> ظهور</span>
-        <span><b>${DMP.fmt(a.clicks)}</b> نقرة</span>
-        <span><b>${a.active_campaigns}</b> حملة</span>
-      </div>
-      <div class="row-between" style="border-top:1px solid var(--line-2);padding-top:12px">
-        <div>
-          <div class="tiny muted">مستحقات التطبيق</div>
-          <b style="font-size:15px">${DMP.egp(a.earnings)}</b>
-        </div>
-        <a class="btn btn-soft btn-sm" href="/client/app.html?id=${encodeURIComponent(a.id)}">إدارة التطبيق</a>
+      <div class="row" style="margin-top:14px;gap:8px">
+        <a class="btn btn-sm" href="/client/app.html?id=${encodeURIComponent(g.id)}">تفاصيل وكود التركيب</a>
+        <button class="btn btn-sm btn-ghost" onclick="copyKey('${DMP.esc(g.api_key)}')">نسخ المفتاح</button>
       </div>
     </div>`).join('')}</div>`;
 }
 
+function copyKey(k) { DMP.copy(k, 'مفتاح الربط'); }
+
 function openAdd() {
-  const m = DMP.modal({
+  const back = DMP.modal({
     body: `
-      <div class="modal-head"><h3>إضافة تطبيق</h3><button class="close-x" data-close>✕</button></div>
-      <form id="addForm">
-        <div class="modal-body">
-          <div class="field">
-            <label for="appName">اسم التطبيق أو اللعبة</label>
-            <input class="input" id="appName" placeholder="مثال: سمسار لعيبة" required>
-          </div>
-          <div class="field">
-            <label for="appPlatform">المنصة</label>
-            <select class="select" id="appPlatform">
-              ${Object.entries(PLATFORMS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
+      <div class="modal-head"><h3>إضافة لعبة جديدة</h3><button class="close-x" data-close>✕</button></div>
+      <div class="modal-body">
+        <div class="field"><label>اسم اللعبة</label><input class="input" id="gName" placeholder="مثال: سمسار لعيبة"></div>
+        <div class="row" style="gap:12px;flex-wrap:wrap">
+          <div class="field" style="flex:1;min-width:180px"><label>نوع اللعبة</label>
+            <select class="select" id="gGenre"><option value="">اختار النوع</option>
+              ${META.genres.map((g) => `<option value="${g.key}">${DMP.esc(g.label)}</option>`).join('')}
             </select>
           </div>
-          <div class="grid-2" style="gap:14px">
-            <div class="field">
-              <label for="appPkg">معرّف الحزمة / الدومين <span class="muted tiny">(اختياري)</span></label>
-              <input class="input" id="appPkg" placeholder="com.example.game" dir="ltr" style="text-align:left">
-            </div>
-            <div class="field">
-              <label for="appSite">لينك التطبيق <span class="muted tiny">(اختياري)</span></label>
-              <input class="input" id="appSite" placeholder="https://..." dir="ltr" style="text-align:left">
-            </div>
+          <div class="field" style="flex:1;min-width:180px"><label>المنصة</label>
+            <select class="select" id="gPlatform">
+              ${META.platforms.map((p) => `<option value="${p.key}">${DMP.esc(p.label)}</option>`).join('')}
+            </select>
           </div>
-          <p class="small muted">بعد الإضافة هنولّد لك مفتاح API خاص بالتطبيق ده، وتقدر تعمل مفتاح جديد في أي وقت.</p>
         </div>
-        <div class="modal-foot">
-          <button class="btn" type="submit" id="addSubmit">إضافة التطبيق</button>
-          <button class="btn btn-ghost" type="button" data-close>إلغاء</button>
-        </div>
-      </form>`,
+        <div class="field"><label>معرف اللعبة</label><input class="input" id="gUid" placeholder="com.example.game أو رابط اللعبة">
+          <div class="hint">المعرف اللي بيميّز لعبتك عند المتاجر أو على الويب. اختياري بس مفيد للمراجعة.</div></div>
+        <div class="field"><label>لينك اللعبة (اختياري)</label><input class="input" id="gSite" placeholder="https://..."></div>
+        <div class="hint small muted">بعد الإضافة اللعبة بتفضل «بانتظار المراجعة» لحد ما الإدارة تفعّلها.</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close>إلغاء</button>
+        <button class="btn" id="gSave">إضافة اللعبة</button>
+      </div>`,
   });
-  m.querySelector('#addForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = m.querySelector('#addSubmit');
-    btn.disabled = true;
-    btn.textContent = 'بنضيف...';
+  back.querySelector('#gSave').addEventListener('click', async () => {
+    const name = back.querySelector('#gName').value.trim();
+    if (name.length < 2) return DMP.toast('اكتب اسم اللعبة', 'danger');
     try {
-      const d = await DMP.api('/api/apps', {
+      const r = await DMP.api('/api/games', {
         body: {
-          name: m.querySelector('#appName').value,
-          platform: m.querySelector('#appPlatform').value,
-          package_id: m.querySelector('#appPkg').value,
-          website: m.querySelector('#appSite').value,
+          name,
+          genre: back.querySelector('#gGenre').value || null,
+          platform: back.querySelector('#gPlatform').value,
+          game_uid: back.querySelector('#gUid').value.trim() || null,
+          website: back.querySelector('#gSite').value.trim() || null,
         },
       });
-      m.remove();
-      DMP.toast('التطبيق اتضاف، ومفتاحه جاهز', 'ok');
-      location.href = '/client/app.html?id=' + encodeURIComponent(d.app.id) + '&new=1';
-    } catch (err) {
-      DMP.toast(err.message, 'err');
-      btn.disabled = false;
-      btn.textContent = 'إضافة التطبيق';
-    }
+      back.remove();
+      DMP.toast(r.message || 'اللعبة اتضافت', 'ok');
+      refresh();
+    } catch (e) { DMP.toast(e.message, 'danger'); }
   });
 }
 
-document.getElementById('addAppBtn').addEventListener('click', openAdd);
+document.getElementById('addGameBtn').addEventListener('click', openAdd);
 boot();
 </script>
 </body>

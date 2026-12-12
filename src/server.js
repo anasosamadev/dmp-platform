@@ -20,10 +20,15 @@ const {
   DB_PATH,
   PLACEMENTS,
   PLATFORMS,
+  GENRES,
   ROLE_LABELS,
-  CAMPAIGN_STATUS,
+  GAME_STATUS,
+  REQUEST_STATUS,
   PAYMENT_STATUS,
+  EARNING_MODES,
   placementByKey,
+  genreByKey,
+  earningModeByKey,
 } = require('./db');
 
 /* ------------------------------------------------------------------ */
@@ -48,6 +53,10 @@ const COOKIES = { client: 'dmp_client', admin: 'dmp_admin' };
 /** ديمو فقط: دخول تلقائي لبوابة الإدارة من غير باسورد. اقفله بـ ADMIN_AUTO_LOGIN=0 */
 const ADMIN_AUTO_LOGIN = String(process.env.ADMIN_AUTO_LOGIN || '0') === '1';
 const MAX_UPLOAD = 3 * 1024 * 1024;
+/** الدفع شرط للتوزيع (قرار أنس): 1 = مفيش توزيع غير بعد تأكيد الدفع */
+const REQUIRE_PAYMENT = String(process.env.REQUIRE_PAYMENT === undefined ? '1' : process.env.REQUIRE_PAYMENT) === '1';
+/** أقل ميزانية لطلب الإعلان بالجنيه */
+const MIN_BUDGET_EGP = Number(process.env.MIN_BUDGET_EGP || 100);
 
 /* ------------------------------------------------------------------ */
 /* أدوات                                                               */
@@ -257,6 +266,7 @@ function route(method, pattern, handler) {
 const GET = (p, h) => route('GET', p, h);
 const POST = (p, h) => route('POST', p, h);
 const PATCH = (p, h) => route('PATCH', p, h);
+const DELETE = (p, h) => route('DELETE', p, h);
 
 /* ------------------------------------------------------------------ */
 /* تسجيل ودخول                                                         */
@@ -341,10 +351,16 @@ GET('/api/meta', async ({ res }) => {
     ok: true,
     placements: PLACEMENTS,
     platforms: PLATFORMS,
+    genres: GENRES,
     roles: ROLE_LABELS,
-    campaign_status: CAMPAIGN_STATUS,
+    game_status: GAME_STATUS,
+    request_status: REQUEST_STATUS,
+    payment_status: PAYMENT_STATUS,
+    earning_modes: EARNING_MODES,
     platform_share_percent: PLATFORM_SHARE_PERCENT,
     admin_auto_login: ADMIN_AUTO_LOGIN,
+    require_payment: REQUIRE_PAYMENT,
+    min_budget_egp: MIN_BUDGET_EGP,
   });
 });
 
@@ -396,30 +412,58 @@ function requireRole(res, user, role) {
   return true;
 }
 
-const APP_STATS_SQL = `
-  SELECT
-    (SELECT COUNT(*) FROM events e WHERE e.app_id = a.id AND e.type = 'impression') AS impressions,
-    (SELECT COUNT(*) FROM events e WHERE e.app_id = a.id AND e.type = 'click')      AS clicks,
-    (SELECT COUNT(*) FROM campaign_apps ca WHERE ca.app_id = a.id AND ca.status='active') AS active_campaigns
-  FROM apps a WHERE a.id = ?`;
+/** إنشاء إشعار لمستخدم */
+function notify(userId, type, title, body, extra) {
+  extra = extra || {};
+  try {
+    db.prepare(
+      'INSERT INTO notifications (id, user_id, type, title, body, request_id, game_id, created_at) VALUES (?,?,?,?,?,?,?,?)'
+    ).run(uid('ntf_'), userId, type, title, body || null, extra.request_id || null, extra.game_id || null, nowISO());
+  } catch (e) {}
+}
 
-function appWithStats(appId) {
-  const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(appId);
-  if (!app) return null;
-  const s = db.prepare(APP_STATS_SQL).get(appId);
+/** مبلغ مستحق حي حسب قاعدة أرباح اللعبة (للعرض قبل الاعتماد) */
+function liveEarningCents(row) {
+  const pool = Math.round(((row.budget_cents || 0) * (100 - PLATFORM_SHARE_PERCENT)) / 100);
+  const mode = row.earning_mode || 'percent';
+  if (mode === 'fixed_impression') return Math.round(Number(row.earning_rate || 0) * 100 * Number(row.live_impressions || 0));
+  if (mode === 'fixed_click') return Math.round(Number(row.earning_rate || 0) * 100 * Number(row.live_clicks || 0));
+  return Math.round((pool * Number(row.share_percent || 0)) / 100);
+}
+
+const GAME_STATS_SQL = `
+  SELECT
+    (SELECT COUNT(*) FROM events e WHERE e.game_id = a.id AND e.type = 'impression') AS impressions,
+    (SELECT COUNT(*) FROM events e WHERE e.game_id = a.id AND e.type = 'click')      AS clicks,
+    (SELECT COUNT(*) FROM ad_placements ca WHERE ca.game_id = a.id AND ca.status='active') AS active_campaigns
+  FROM games a WHERE a.id = ?`;
+
+function gameWithStats(gameId) {
+  const game = db.prepare('SELECT * FROM games WHERE id = ?').get(gameId);
+  if (!game) return null;
+  const s = db.prepare(GAME_STATS_SQL).get(gameId);
   const earn = db
     .prepare(
       `SELECT COALESCE(SUM(amount_cents),0) AS total,
-              COALESCE(SUM(CASE WHEN status='pending' THEN amount_cents ELSE 0 END),0) AS pending
-       FROM payouts WHERE app_id = ?`
+              COALESCE(SUM(CASE WHEN status='due'  THEN amount_cents ELSE 0 END),0) AS due,
+              COALESCE(SUM(CASE WHEN status='paid' THEN amount_cents ELSE 0 END),0) AS paid
+       FROM earnings_ledger WHERE game_id = ?`
     )
-    .get(appId);
+    .get(gameId);
+  const placements = db
+    .prepare('SELECT COUNT(*) AS c FROM ad_placements WHERE game_id = ? AND status = ?')
+    .get(gameId, 'active').c;
   return {
-    ...app,
+    ...game,
     ...s,
     ctr: s.impressions ? +((s.clicks / s.impressions) * 100).toFixed(2) : 0,
     earnings: money(earn.total),
-    earnings_pending: money(earn.pending),
+    earnings_due: money(earn.due),
+    earnings_paid: money(earn.paid),
+    earnings_pending: money(earn.due),
+    status_label: (GAME_STATUS[game.status] || {}).label || game.status,
+    genre_label: (genreByKey(game.genre) || {}).label || game.genre || null,
+    placements_count: placements,
   };
 }
 
@@ -427,8 +471,8 @@ function campaignStats(campaignId) {
   const s = db
     .prepare(
       `SELECT
-        (SELECT COUNT(*) FROM events e WHERE e.campaign_id=? AND e.type='impression') AS impressions,
-        (SELECT COUNT(*) FROM events e WHERE e.campaign_id=? AND e.type='click') AS clicks`
+        (SELECT COUNT(*) FROM events e WHERE e.request_id=? AND e.type='impression') AS impressions,
+        (SELECT COUNT(*) FROM events e WHERE e.request_id=? AND e.type='click') AS clicks`
     )
     .get(campaignId, campaignId);
   return {
@@ -441,69 +485,86 @@ function campaignFull(id) {
   const c = db
     .prepare(
       `SELECT c.*, u.name AS advertiser_name, u.email AS advertiser_email, u.company AS advertiser_company
-       FROM campaigns c JOIN users u ON u.id = c.advertiser_id WHERE c.id = ?`
+       FROM ad_requests c JOIN users u ON u.id = c.advertiser_id WHERE c.id = ?`
     )
     .get(id);
   if (!c) return null;
   const dist = db
     .prepare(
-      `SELECT ca.*, a.name AS app_name, a.platform, a.api_key, u.name AS publisher_name, u.email AS publisher_email
-       FROM campaign_apps ca
-       JOIN apps a ON a.id = ca.app_id
+      `SELECT ca.*, a.name AS game_name, a.platform, a.genre, a.api_key, a.status AS game_status,
+              u.name AS publisher_name, u.email AS publisher_email,
+              (SELECT COALESCE(SUM(amount_cents),0) FROM earnings_ledger l WHERE l.request_id = ca.request_id AND l.game_id = ca.game_id) AS earn_cents,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id = ca.request_id AND e.game_id = ca.game_id AND e.type = 'impression') AS impressions,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id = ca.request_id AND e.game_id = ca.game_id AND e.type = 'click') AS clicks
+       FROM ad_placements ca
+       JOIN games a ON a.id = ca.game_id
        JOIN users u ON u.id = a.user_id
-       WHERE ca.campaign_id = ? ORDER BY ca.weight DESC`
+       WHERE ca.request_id = ? ORDER BY ca.created_at`
     )
     .all(id);
-  const appPool = Math.round((c.budget_cents * (100 - PLATFORM_SHARE_PERCENT)) / 100);
+  const gamesPool = Math.round((c.budget_cents * (100 - PLATFORM_SHARE_PERCENT)) / 100);
+  const allocated = dist
+    .filter((d) => (d.earning_mode || 'percent') === 'percent')
+    .reduce((s, d) => s + Number(d.share_percent || 0), 0);
   return {
     ...c,
     budget: money(c.budget_cents),
     platform_share_percent: PLATFORM_SHARE_PERCENT,
     admin_auto_login: ADMIN_AUTO_LOGIN,
-    platform_cut: money(c.budget_cents - appPool),
-    apps_pool: money(appPool),
+    platform_cut: money(c.budget_cents - gamesPool),
+    games_pool: money(gamesPool),
+    allocated_share_percent: +allocated.toFixed(2),
+    remaining_share_percent: +Math.max(0, 100 - allocated).toFixed(2),
+    status_label: (REQUEST_STATUS[c.status] || {}).label || c.status,
     code: campaignCode(c.id),
     whatsapp: whatsappLink(paymentMessage(c)),
     payment_status_label: (PAYMENT_STATUS[c.payment_status] || {}).label || c.payment_status,
     payment_log: db
-      .prepare('SELECT action, method, ref, amount_cents, note, created_at FROM payment_log WHERE campaign_id = ? ORDER BY created_at')
+      .prepare('SELECT action, method, ref, amount_cents, note, created_at FROM payment_log WHERE request_id = ? ORDER BY created_at')
       .all(id)
       .map((l) => ({ ...l, amount: money(l.amount_cents) })),
     stats: campaignStats(id),
     distribution: dist.map((d) => ({
       ...d,
-      amount: money(Math.round((appPool * Number(d.share_percent || 0)) / 100)),
+      earning_mode_label: (earningModeByKey(d.earning_mode) || {}).label || d.earning_mode,
+      earn: money(d.earn_cents),
+      amount: money(d.earn_cents),
     })),
   };
 }
 
 /** إعادة حساب مستحقات التطبيقات من الحملة حسب نسب التوزيع */
-function recomputePayouts(campaignId) {
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(campaignId);
+/** إعادة حساب سجل الأرباح لطلب: كل لعبة بقاعدة أرباحها (المدفوع ميتغيّرش) */
+function refreshLedger(requestId) {
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(requestId);
   if (!c) return;
-  const appPoolCents = Math.round((c.budget_cents * (100 - PLATFORM_SHARE_PERCENT)) / 100);
-  const dist = db.prepare('SELECT * FROM campaign_apps WHERE campaign_id = ?').all(campaignId);
-  const paid = new Set(
-    db.prepare("SELECT app_id FROM payouts WHERE campaign_id = ? AND status = 'paid'").all(campaignId).map((r) => r.app_id)
+  const gamesPoolCents = Math.round((c.budget_cents * (100 - PLATFORM_SHARE_PERCENT)) / 100);
+  const rows = db.prepare('SELECT * FROM ad_placements WHERE request_id = ?').all(requestId);
+  const paidGames = new Set(
+    db.prepare("SELECT game_id FROM earnings_ledger WHERE request_id = ? AND status = 'paid'").all(requestId).map((r) => r.game_id)
   );
-  db.prepare("DELETE FROM payouts WHERE campaign_id = ? AND status = 'pending'").run(campaignId);
-
-  for (const d of dist) {
-    if (paid.has(d.app_id)) continue;
-    const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id);
-    if (!app) continue;
-    const amount = Math.round((appPoolCents * Number(d.share_percent || 0)) / 100);
-    const stats = db
-      .prepare(
-        `SELECT
-          (SELECT COUNT(*) FROM events e WHERE e.campaign_id=? AND e.app_id=? AND e.type='impression') AS impressions,
-          (SELECT COUNT(*) FROM events e WHERE e.campaign_id=? AND e.app_id=? AND e.type='click') AS clicks`
-      )
-      .get(campaignId, d.app_id, campaignId, d.app_id);
-    db.prepare(
-      `INSERT INTO payouts (id, campaign_id, app_id, publisher_id, amount_cents, impressions, clicks, status, created_at)
-       VALUES (?,?,?,?,?,?,?,'pending',?)`
-    ).run(uid('pay_'), campaignId, d.app_id, app.user_id, amount, stats.impressions, stats.clicks, nowISO());
+  db.prepare("DELETE FROM earnings_ledger WHERE request_id = ? AND status = 'due'").run(requestId);
+  const ins = db.prepare(
+    `INSERT INTO earnings_ledger (id, request_id, game_id, publisher_id, amount_cents, impressions, clicks, status, created_at)
+     VALUES (?,?,?,?,?,?,?, 'due', ?)`
+  );
+  const stat = db.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM events e WHERE e.request_id=? AND e.game_id=? AND e.type='impression') AS impressions,
+       (SELECT COUNT(*) FROM events e WHERE e.request_id=? AND e.game_id=? AND e.type='click') AS clicks`
+  );
+  for (const d of rows) {
+    if (paidGames.has(d.game_id)) continue;
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(d.game_id);
+    if (!game) continue;
+    const s = stat.get(requestId, d.game_id, requestId, d.game_id);
+    const mode = d.earning_mode || 'percent';
+    const rate = Number(d.earning_rate || 0);
+    let cents = 0;
+    if (mode === 'fixed_impression') cents = Math.round(rate * 100 * s.impressions);
+    else if (mode === 'fixed_click') cents = Math.round(rate * 100 * s.clicks);
+    else cents = Math.round((gamesPoolCents * Number(d.share_percent || 0)) / 100);
+    ins.run(uid('led_'), requestId, d.game_id, game.user_id, cents, s.impressions, s.clicks, nowISO());
   }
 }
 
@@ -512,10 +573,10 @@ function recomputePayouts(campaignId) {
 /* ------------------------------------------------------------------ */
 GET('/api/publisher/overview', async ({ res, user }) => {
   if (!requireRole(res, user, 'publisher')) return;
-  const apps = db.prepare('SELECT id FROM apps WHERE user_id = ?').all(user.id).map((r) => r.id);
+  const games = db.prepare('SELECT id FROM games WHERE user_id = ?').all(user.id).map((r) => r.id);
   let impressions = 0, clicks = 0, activeCampaigns = 0;
-  for (const id of apps) {
-    const s = db.prepare(APP_STATS_SQL).get(id);
+  for (const id of games) {
+    const s = db.prepare(GAME_STATS_SQL).get(id);
     impressions += s.impressions;
     clicks += s.clicks;
     activeCampaigns += s.active_campaigns;
@@ -523,9 +584,9 @@ GET('/api/publisher/overview', async ({ res, user }) => {
   const earn = db
     .prepare(
       `SELECT COALESCE(SUM(amount_cents),0) AS total,
-              COALESCE(SUM(CASE WHEN status='pending' THEN amount_cents ELSE 0 END),0) AS pending,
+              COALESCE(SUM(CASE WHEN status='due' THEN amount_cents ELSE 0 END),0) AS due,
               COALESCE(SUM(CASE WHEN status='paid' THEN amount_cents ELSE 0 END),0) AS paid
-       FROM payouts WHERE publisher_id = ?`
+       FROM earnings_ledger WHERE publisher_id = ?`
     )
     .get(user.id);
   const series = db
@@ -533,126 +594,195 @@ GET('/api/publisher/overview', async ({ res, user }) => {
       `SELECT substr(e.created_at,1,10) AS day,
               SUM(CASE WHEN e.type='impression' THEN 1 ELSE 0 END) AS impressions,
               SUM(CASE WHEN e.type='click' THEN 1 ELSE 0 END) AS clicks
-       FROM events e WHERE e.app_id IN (SELECT id FROM apps WHERE user_id = ?) AND e.created_at >= ?
+       FROM events e WHERE e.game_id IN (SELECT id FROM games WHERE user_id = ?) AND e.created_at >= ?
        GROUP BY day ORDER BY day`
     )
     .all(user.id, new Date(Date.now() - 13 * 864e5).toISOString().slice(0, 10));
   sendJSON(res, 200, {
     ok: true,
     totals: {
-      apps: apps.length,
+      games: games.length,
       impressions,
       clicks,
       ctr: impressions ? +((clicks / impressions) * 100).toFixed(2) : 0,
       active_campaigns: activeCampaigns,
       earnings: money(earn.total),
-      earnings_pending: money(earn.pending),
+      earnings_due: money(earn.due),
+      earnings_pending: money(earn.due),
       earnings_paid: money(earn.paid),
     },
     series,
   });
 });
 
-GET('/api/apps', async ({ res, user }) => {
+GET('/api/games', async ({ res, user }) => {
   if (!requireRole(res, user, 'publisher')) return;
-  const ids = db.prepare('SELECT id FROM apps WHERE user_id = ? ORDER BY created_at DESC').all(user.id);
-  sendJSON(res, 200, { ok: true, apps: ids.map((r) => appWithStats(r.id)) });
+  const ids = db.prepare('SELECT id FROM games WHERE user_id = ? ORDER BY created_at DESC').all(user.id);
+  sendJSON(res, 200, { ok: true, games: ids.map((r) => gameWithStats(r.id)) });
 });
 
-POST('/api/apps', async ({ res, user, body }) => {
+POST('/api/games', async ({ res, user, body }) => {
   if (!requireRole(res, user, 'publisher')) return;
   const name = String(body.name || '').trim();
   const platform = String(body.platform || 'web');
-  if (name.length < 2) return sendJSON(res, 400, { error: 'name_invalid', message: 'اكتب اسم التطبيق.' });
+  const genre = String(body.genre || '').trim() || null;
+  const gameUid = String(body.game_uid || body.package_id || '').trim() || null;
+  const website = String(body.website || '').trim() || null;
+
+  if (name.length < 2) return sendJSON(res, 400, { error: 'name_invalid', message: 'اكتب اسم اللعبة.' });
   if (!PLATFORMS.some((p) => p.key === platform))
     return sendJSON(res, 400, { error: 'platform_invalid', message: 'المنصة مش مدعومة.' });
-  const count = db.prepare('SELECT COUNT(*) AS c FROM apps WHERE user_id = ?').get(user.id).c;
+  if (genre && !genreByKey(genre))
+    return sendJSON(res, 400, { error: 'genre_invalid', message: 'نوع اللعبة مش معروف.' });
+  const count = db.prepare('SELECT COUNT(*) AS c FROM games WHERE user_id = ?').get(user.id).c;
   if (count >= 25)
-    return sendJSON(res, 400, { error: 'app_limit', message: 'الحد الأقصى 25 تطبيق لكل حساب.' });
+    return sendJSON(res, 400, { error: 'game_limit', message: 'الحد الأقصى 25 لعبة لكل حساب.' });
 
-  const id = uid('app_');
+  const id = uid('game_');
   db.prepare(
-    'INSERT INTO apps (id, user_id, name, platform, package_id, website, api_key, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)'
-  ).run(
-    id,
-    user.id,
-    name,
-    platform,
-    String(body.package_id || '').trim() || null,
-    String(body.website || '').trim() || null,
-    newApiKey(),
-    'active',
-    nowISO()
-  );
-  sendJSON(res, 201, { ok: true, app: appWithStats(id) });
+    `INSERT INTO games (id, user_id, name, genre, platform, game_uid, website, api_key, status, created_at)
+     VALUES (?,?,?,?,?,?,?,?, 'pending_review', ?)`
+  ).run(id, user.id, name, genre, platform, gameUid, website, newApiKey(), nowISO());
+  sendJSON(res, 201, {
+    ok: true,
+    game: gameWithStats(id),
+    message: 'اللعبة اتضافت وهي بانتظار مراجعة الإدارة قبل ما الإعلانات تشتغل عليها.',
+  });
 });
 
-function ownedApp(user, id) {
-  return db.prepare('SELECT * FROM apps WHERE id = ? AND user_id = ?').get(id, user.id) || null;
+function ownedGame(user, id) {
+  return db.prepare('SELECT * FROM games WHERE id = ? AND user_id = ?').get(id, user.id) || null;
 }
 
-GET('/api/apps/:id', async ({ res, user, params }) => {
+GET('/api/games/:id/snippet', async ({ req, res, user, params }) => {
   if (!requireRole(res, user, 'publisher')) return;
-  const app = ownedApp(user, params.id);
-  if (!app) return sendJSON(res, 404, { error: 'not_found' });
+  const game = ownedGame(user, params.id);
+  if (!game) return sendJSON(res, 404, { error: 'not_found' });
+  const b = baseUrl(req);
+  const key = game.api_key;
+  const adUrl = b + '/api/v1/ad?key=' + encodeURIComponent(key) + '&placement=banner';
+  sendJSON(res, 200, {
+    ok: true,
+    api_key: key,
+    base_url: b,
+    endpoints: {
+      ad: adUrl,
+      game: b + '/api/v1/game?key=' + encodeURIComponent(key),
+      events: b + '/api/v1/events',
+      impression: b + '/api/v1/i/{requestId}?key=' + encodeURIComponent(key),
+      click: b + '/api/v1/c/{requestId}?key=' + encodeURIComponent(key),
+    },
+    snippets: {
+      html:
+        '<script src="' + b + '/sdk/web/dmp-ads.js" data-key="' + key + '" data-placement="banner"><' + '/script>\n' +
+        '<div id="ad-slot"></div>',
+      js:
+        "fetch('" + adUrl + "')\n" +
+        "  .then(function (r) { return r.json(); })\n" +
+        "  .then(function (d) {\n" +
+        "    if (!d.ad) return; // مفيش إعلان متاح\n" +
+        "    document.getElementById('ad-slot').textContent = d.ad.title;\n" +
+        "    new Image().src = d.track.impression;\n" +
+        "  });",
+      curl: "curl '" + adUrl + "'",
+    },
+    note: 'المفتاح ده خاص بلعبتك — متشاركهوش مع حد.',
+  });
+});
 
-  const campaigns = db
+GET('/api/games/:id', async ({ res, user, params }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  const game = ownedGame(user, params.id);
+  if (!game) return sendJSON(res, 404, { error: 'not_found' });
+
+  const rows = db
     .prepare(
-      `SELECT ca.weight, ca.share_percent, ca.status AS dist_status, ca.created_at AS assigned_at,
+      `SELECT ca.id AS placement_id, ca.weight, ca.share_percent, ca.earning_mode, ca.earning_rate,
+              ca.status AS placement_status, ca.created_at AS assigned_at,
               c.id, c.title, c.body, c.image_url, c.cta, c.placement, c.status, c.budget_cents,
               u.company AS advertiser_company, u.name AS advertiser_name,
-              (SELECT COUNT(*) FROM events e WHERE e.campaign_id=c.id AND e.app_id=ca.app_id AND e.type='impression') AS impressions,
-              (SELECT COUNT(*) FROM events e WHERE e.campaign_id=c.id AND e.app_id=ca.app_id AND e.type='click') AS clicks,
-              (SELECT COALESCE(SUM(amount_cents),0) FROM payouts p WHERE p.campaign_id=c.id AND p.app_id=ca.app_id) AS earn_cents
-       FROM campaign_apps ca JOIN campaigns c ON c.id = ca.campaign_id
+              (SELECT COUNT(*) FROM events e WHERE e.request_id=c.id AND e.game_id=ca.game_id AND e.type='impression') AS impressions,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id=c.id AND e.game_id=ca.game_id AND e.type='click') AS clicks,
+              (SELECT COALESCE(SUM(amount_cents),0) FROM earnings_ledger l WHERE l.request_id=c.id AND l.game_id=ca.game_id) AS earn_cents
+       FROM ad_placements ca JOIN ad_requests c ON c.id = ca.request_id
        JOIN users u ON u.id = c.advertiser_id
-       WHERE ca.app_id = ? ORDER BY ca.created_at DESC`
+       WHERE ca.game_id = ? ORDER BY ca.created_at DESC`
     )
-    .all(app.id);
+    .all(game.id);
 
   const series = db
     .prepare(
       `SELECT substr(created_at,1,10) AS day,
               SUM(CASE WHEN type='impression' THEN 1 ELSE 0 END) AS impressions,
               SUM(CASE WHEN type='click' THEN 1 ELSE 0 END) AS clicks
-       FROM events WHERE app_id = ? AND created_at >= ?
+       FROM events WHERE game_id = ? AND created_at >= ?
        GROUP BY day ORDER BY day`
     )
-    .all(app.id, new Date(Date.now() - 13 * 864e5).toISOString().slice(0, 10));
+    .all(game.id, new Date(Date.now() - 13 * 864e5).toISOString().slice(0, 10));
 
-  const payouts = db
+  const ledger = db
     .prepare(
-      `SELECT p.*, c.title AS campaign_title FROM payouts p JOIN campaigns c ON c.id=p.campaign_id
-       WHERE p.app_id = ? ORDER BY p.created_at DESC`
+      `SELECT l.*, c.title AS request_title, c.budget_cents, pl.earning_mode, pl.earning_rate, pl.share_percent,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id=l.request_id AND e.game_id=l.game_id AND e.type='impression') AS live_impressions,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id=l.request_id AND e.game_id=l.game_id AND e.type='click') AS live_clicks
+       FROM earnings_ledger l JOIN ad_requests c ON c.id = l.request_id
+       LEFT JOIN ad_placements pl ON pl.request_id=l.request_id AND pl.game_id=l.game_id
+       WHERE l.game_id = ? ORDER BY l.created_at DESC`
     )
-    .all(app.id);
+    .all(game.id);
+
+  const requests = rows.map((r) => ({
+    ...r,
+    budget: money(r.budget_cents),
+    earn: money(r.earn_cents),
+    earning_mode_label: (earningModeByKey(r.earning_mode) || {}).label || r.earning_mode,
+    status_label: (REQUEST_STATUS[r.status] || {}).label || r.status,
+  }));
 
   sendJSON(res, 200, {
     ok: true,
-    app: appWithStats(app.id),
-    campaigns: campaigns.map((c) => ({ ...c, budget: money(c.budget_cents), earn: money(c.earn_cents) })),
+    game: gameWithStats(game.id),
+    requests,
+    campaigns: requests,
     series,
-    payouts: payouts.map((p) => ({ ...p, amount: money(p.amount_cents) })),
+    ledger: ledger.map((l) => ({
+      ...l,
+      impressions: l.live_impressions,
+      clicks: l.live_clicks,
+      amount: money(l.status === 'due' ? liveEarningCents(l) : l.amount_cents),
+    })),
+    payouts: ledger.map((l) => ({
+      ...l,
+      amount: money(l.status === 'due' ? liveEarningCents(l) : l.amount_cents),
+      campaign_title: l.request_title,
+      status: l.status === 'due' ? 'pending' : 'paid',
+    })),
   });
 });
 
-PATCH('/api/apps/:id', async ({ res, user, params, body }) => {
+PATCH('/api/games/:id', async ({ res, user, params, body }) => {
   if (!requireRole(res, user, 'publisher')) return;
-  const app = ownedApp(user, params.id);
-  if (!app) return sendJSON(res, 404, { error: 'not_found' });
-  const name = body.name !== undefined ? String(body.name).trim() : app.name;
-  const status = ['active', 'paused'].includes(body.status) ? body.status : app.status;
-  if (name.length < 2) return sendJSON(res, 400, { error: 'name_invalid' });
-  db.prepare('UPDATE apps SET name = ?, status = ? WHERE id = ?').run(name, status, app.id);
-  sendJSON(res, 200, { ok: true, app: appWithStats(app.id) });
+  const game = ownedGame(user, params.id);
+  if (!game) return sendJSON(res, 404, { error: 'not_found' });
+  const name = body.name !== undefined ? String(body.name).trim() : game.name;
+  if (name.length < 2) return sendJSON(res, 400, { error: 'name_invalid', message: 'اكتب اسم اللعبة.' });
+  const genre = body.genre !== undefined ? String(body.genre).trim() || null : game.genre;
+  if (genre && !genreByKey(genre)) return sendJSON(res, 400, { error: 'genre_invalid' });
+  const gameUid = body.game_uid !== undefined ? String(body.game_uid).trim() || null : game.game_uid;
+  const website = body.website !== undefined ? String(body.website).trim() || null : game.website;
+  const platform = body.platform && PLATFORMS.some((p) => p.key === body.platform) ? body.platform : game.platform;
+  db.prepare('UPDATE games SET name=?, genre=?, game_uid=?, website=?, platform=? WHERE id=?').run(
+    name, genre, gameUid, website, platform, game.id
+  );
+  sendJSON(res, 200, { ok: true, game: gameWithStats(game.id) });
 });
 
-POST('/api/apps/:id/key', async ({ res, user, params }) => {
+POST('/api/games/:id/key', async ({ res, user, params }) => {
   if (!requireRole(res, user, 'publisher')) return;
-  const app = ownedApp(user, params.id);
-  if (!app) return sendJSON(res, 404, { error: 'not_found' });
+  const game = ownedGame(user, params.id);
+  if (!game) return sendJSON(res, 404, { error: 'not_found' });
   const key = newApiKey();
-  db.prepare('UPDATE apps SET api_key = ? WHERE id = ?').run(key, app.id);
+  db.prepare('UPDATE games SET api_key = ? WHERE id = ?').run(key, game.id);
   sendJSON(res, 200, { ok: true, api_key: key });
 });
 
@@ -661,7 +791,7 @@ POST('/api/apps/:id/key', async ({ res, user, params }) => {
 /* ------------------------------------------------------------------ */
 GET('/api/advertiser/overview', async ({ res, user }) => {
   if (!requireRole(res, user, 'advertiser')) return;
-  const rows = db.prepare('SELECT * FROM campaigns WHERE advertiser_id = ? ORDER BY created_at DESC').all(user.id);
+  const rows = db.prepare('SELECT * FROM ad_requests WHERE advertiser_id = ? ORDER BY created_at DESC').all(user.id);
   let impressions = 0, clicks = 0, budget = 0;
   for (const c of rows) {
     const s = campaignStats(c.id);
@@ -674,69 +804,83 @@ GET('/api/advertiser/overview', async ({ res, user }) => {
       `SELECT substr(e.created_at,1,10) AS day,
               SUM(CASE WHEN e.type='impression' THEN 1 ELSE 0 END) AS impressions,
               SUM(CASE WHEN e.type='click' THEN 1 ELSE 0 END) AS clicks
-       FROM events e JOIN campaigns c ON c.id = e.campaign_id
+       FROM events e JOIN ad_requests c ON c.id = e.request_id
        WHERE c.advertiser_id = ? AND e.created_at >= ? GROUP BY day ORDER BY day`
     )
     .all(user.id, new Date(Date.now() - 13 * 864e5).toISOString().slice(0, 10));
+  const count = (st) => rows.filter((c) => c.status === st).length;
+  const unread = db
+    .prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id = ? AND read_at IS NULL')
+    .get(user.id).c;
 
   sendJSON(res, 200, {
     ok: true,
     totals: {
-      campaigns: rows.length,
-      pending: rows.filter((c) => c.status === 'pending').length,
-      active: rows.filter((c) => c.status === 'approved').length,
+      ad_requests: rows.length,
+      pending: count('pending_review'),
+      approved: count('approved'),
+      in_distribution: count('in_distribution'),
+      completed: count('completed'),
+      rejected: count('rejected'),
+      active: count('approved') + count('in_distribution'),
       impressions,
       clicks,
       ctr: impressions ? +((clicks / impressions) * 100).toFixed(2) : 0,
       budget: money(budget),
+      unread_notifications: unread,
     },
+    recent: rows.slice(0, 5).map((c) => ({
+      ...c,
+      budget: money(c.budget_cents),
+      status_label: (REQUEST_STATUS[c.status] || {}).label || c.status,
+    })),
     series,
   });
 });
 
-GET('/api/campaigns', async ({ res, user }) => {
+GET('/api/requests', async ({ res, user }) => {
   if (!requireRole(res, user, 'advertiser')) return;
   const rows = db
-    .prepare('SELECT * FROM campaigns WHERE advertiser_id = ? ORDER BY created_at DESC')
+    .prepare('SELECT * FROM ad_requests WHERE advertiser_id = ? ORDER BY created_at DESC')
     .all(user.id);
-  sendJSON(res, 200, {
-    ok: true,
-    campaigns: rows.map((c) => ({
-      ...c,
-      budget: money(c.budget_cents),
-      stats: campaignStats(c.id),
-      apps: db.prepare('SELECT COUNT(*) AS c FROM campaign_apps WHERE campaign_id = ?').get(c.id).c,
-    })),
-  });
+  const list = rows.map((c) => ({
+    ...c,
+    budget: money(c.budget_cents),
+    status_label: (REQUEST_STATUS[c.status] || {}).label || c.status,
+    stats: campaignStats(c.id),
+    games: db.prepare('SELECT COUNT(*) AS c FROM ad_placements WHERE request_id = ?').get(c.id).c,
+  }));
+  sendJSON(res, 200, { ok: true, requests: list, ad_requests: list, campaigns: list });
 });
 
-POST('/api/campaigns', async ({ res, user, body }) => {
+POST('/api/requests', async ({ res, user, body }) => {
   if (!requireRole(res, user, 'advertiser')) return;
   const title = String(body.title || '').trim();
   const clickUrl = String(body.click_url || '').trim();
   const placement = String(body.placement || 'banner');
   const budget = Number(body.budget || 0);
+  const durationDays = body.duration_days === undefined || body.duration_days === '' ? null : Math.max(1, Math.min(365, Math.round(Number(body.duration_days) || 0)));
 
   if (title.length < 2)
-    return sendJSON(res, 400, { error: 'title_required', message: 'اكتب اسم/عنوان الإعلان.' });
+    return sendJSON(res, 400, { error: 'title_required', message: 'اكتب عنوان الإعلان.' });
   if (!/^https?:\/\/.+/i.test(clickUrl))
-    return sendJSON(res, 400, { error: 'click_url_invalid', message: 'لينك الإعلان لازم يبدأ بـhttp أو https.' });
+    return sendJSON(res, 400, { error: 'click_url_invalid', message: 'لينك الوجهة لازم يبدأ بـhttp أو https.' });
   if (!placementByKey(placement))
     return sendJSON(res, 400, { error: 'placement_invalid', message: 'اختار موضع إعلاني صحيح.' });
-  if (!(budget >= 100) || budget > 10_000_000)
-    return sendJSON(res, 400, { error: 'budget_too_low', message: 'أقل ميزانية للحملة 100 جنيه.' });
+  if (!(budget >= MIN_BUDGET_EGP) || budget > 10_000_000)
+    return sendJSON(res, 400, { error: 'budget_too_low', message: 'أقل ميزانية لطلب الإعلان ' + MIN_BUDGET_EGP + ' جنيه.' });
 
   const pending = db
-    .prepare("SELECT COUNT(*) AS c FROM campaigns WHERE advertiser_id = ? AND status = 'pending'")
+    .prepare("SELECT COUNT(*) AS c FROM ad_requests WHERE advertiser_id = ? AND status = 'pending_review'")
     .get(user.id).c;
   if (pending >= 10)
-    return sendJSON(res, 400, { error: 'too_many_pending', message: 'عندك 10 حملات معلّقة بالفعل. استنى المراجعة.' });
+    return sendJSON(res, 400, { error: 'too_many_pending', message: 'عندك 10 طلبات قيد المراجعة بالفعل. استنى المراجعة.' });
 
-  const id = uid('cmp_');
+  const id = uid('req_');
   db.prepare(
-    `INSERT INTO campaigns (id, advertiser_id, brand, title, body, image_url, click_url, cta, placement,
-      budget_cents, contact_name, contact_phone, contact_email, status, created_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?)`
+    `INSERT INTO ad_requests (id, advertiser_id, brand, title, body, image_url, click_url, cta, placement,
+      budget_cents, duration_days, objective, contact_name, contact_phone, contact_email, status, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending_review', ?)`
   ).run(
     id,
     user.id,
@@ -748,15 +892,18 @@ POST('/api/campaigns', async ({ res, user, body }) => {
     String(body.cta || '').trim() || 'اعرف أكتر',
     placement,
     Math.round(budget * 100),
+    durationDays,
+    String(body.objective || '').trim() || null,
     String(body.contact_name || user.name || '').trim() || null,
     String(body.contact_phone || user.phone || '').trim() || null,
     String(body.contact_email || user.email || '').trim() || null,
     nowISO()
   );
-  sendJSON(res, 201, { ok: true, campaign: campaignFull(id) });
+  notify(user.id, 'request_submitted', 'طلب الإعلان وصل للمراجعة', 'الطلب: ' + title, { request_id: id });
+  sendJSON(res, 201, { ok: true, request: campaignFull(id), campaign: campaignFull(id) });
 });
 
-GET('/api/campaigns/:id', async ({ res, user, params }) => {
+GET('/api/requests/:id', async ({ res, user, params }) => {
   if (!user) return sendJSON(res, 401, { error: 'unauthorized' });
   const c = campaignFull(params.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
@@ -766,9 +913,9 @@ GET('/api/campaigns/:id', async ({ res, user, params }) => {
   sendJSON(res, 200, { ok: true, campaign: c });
 });
 
-PATCH('/api/campaigns/:id', async ({ res, user, params, body }) => {
+PATCH('/api/requests/:id', async ({ res, user, params, body }) => {
   if (!requireRole(res, user, 'advertiser')) return;
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ? AND advertiser_id = ?').get(params.id, user.id);
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ? AND advertiser_id = ?').get(params.id, user.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
   if (c.status !== 'pending')
     return sendJSON(res, 409, { error: 'not_editable', message: 'الحملة اتقررت، مش هينفع تتعدل. كلم الإدارة.' });
@@ -781,7 +928,7 @@ PATCH('/api/campaigns/:id', async ({ res, user, params, body }) => {
     return sendJSON(res, 400, { error: 'budget_too_low', message: 'أقل ميزانية للحملة 100 جنيه.' });
 
   db.prepare(
-    'UPDATE campaigns SET title=?, body=?, image_url=?, click_url=?, cta=?, placement=?, budget_cents=?, brand=? WHERE id=?'
+    'UPDATE ad_requests SET title=?, body=?, image_url=?, click_url=?, cta=?, placement=?, budget_cents=?, brand=? WHERE id=?'
   ).run(
     title,
     body.body !== undefined ? String(body.body).trim() || null : c.body,
@@ -799,6 +946,31 @@ PATCH('/api/campaigns/:id', async ({ res, user, params, body }) => {
 /* ------------------------------------------------------------------ */
 /* الإدارة (admin)                                                     */
 /* ------------------------------------------------------------------ */
+GET('/api/notifications', async ({ res, user, query }) => {
+  if (!user) return sendJSON(res, 401, { error: 'unauthorized' });
+  const onlyUnread = query.get('unread') === '1';
+  const rows = db
+    .prepare(
+      `SELECT * FROM notifications WHERE user_id = ? ${onlyUnread ? 'AND read_at IS NULL' : ''}
+       ORDER BY created_at DESC LIMIT 100`
+    )
+    .all(user.id);
+  const unread = db
+    .prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id = ? AND read_at IS NULL')
+    .get(user.id).c;
+  sendJSON(res, 200, { ok: true, notifications: rows, unread });
+});
+
+POST('/api/notifications/read', async ({ res, user, body }) => {
+  if (!user) return sendJSON(res, 401, { error: 'unauthorized' });
+  if (body && body.id) {
+    db.prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?').run(nowISO(), String(body.id), user.id);
+  } else {
+    db.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(nowISO(), user.id);
+  }
+  sendJSON(res, 200, { ok: true });
+});
+
 GET('/api/admin/overview', async ({ res, user }) => {
   if (!requireRole(res, user, 'admin')) return;
   const today = new Date().toISOString().slice(0, 10);
@@ -806,24 +978,31 @@ GET('/api/admin/overview', async ({ res, user }) => {
   const totals = {
     publishers: one("SELECT COUNT(*) AS v FROM users WHERE role='publisher'"),
     advertisers: one("SELECT COUNT(*) AS v FROM users WHERE role='advertiser'"),
-    apps: one('SELECT COUNT(*) AS v FROM apps'),
-    pending: one("SELECT COUNT(*) AS v FROM campaigns WHERE status='pending'"),
-    active_campaigns: one("SELECT COUNT(*) AS v FROM campaigns WHERE status='approved'"),
+    games: one('SELECT COUNT(*) AS v FROM games'),
+    pending: one("SELECT COUNT(*) AS v FROM ad_requests WHERE status='pending_review'"),
+    approved: one("SELECT COUNT(*) AS v FROM ad_requests WHERE status='approved'"),
+    in_distribution: one("SELECT COUNT(*) AS v FROM ad_requests WHERE status='in_distribution'"),
+    completed: one("SELECT COUNT(*) AS v FROM ad_requests WHERE status='completed'"),
+    rejected: one("SELECT COUNT(*) AS v FROM ad_requests WHERE status='rejected'"),
+    games_pending: one("SELECT COUNT(*) AS v FROM games WHERE status='pending_review'"),
+    active_campaigns: one("SELECT COUNT(*) AS v FROM ad_requests WHERE status IN ('approved','in_distribution')"),
     impressions_today: one("SELECT COUNT(*) AS v FROM events WHERE type='impression' AND substr(created_at,1,10)=?", today),
     clicks_today: one("SELECT COUNT(*) AS v FROM events WHERE type='click' AND substr(created_at,1,10)=?", today),
     impressions_total: one("SELECT COUNT(*) AS v FROM events WHERE type='impression'"),
     clicks_total: one("SELECT COUNT(*) AS v FROM events WHERE type='click'"),
-    budget_total: money(one("SELECT COALESCE(SUM(budget_cents),0) AS v FROM campaigns WHERE status IN ('approved','ended')")),
-    payouts_pending: money(one("SELECT COALESCE(SUM(amount_cents),0) AS v FROM payouts WHERE status='pending'")),
-    payouts_paid: money(one("SELECT COALESCE(SUM(amount_cents),0) AS v FROM payouts WHERE status='paid'")),
-    payments_claimed: one("SELECT COUNT(*) AS v FROM campaigns WHERE payment_status='claimed'"),
-    payments_paid_total: money(one("SELECT COALESCE(SUM(budget_cents),0) AS v FROM campaigns WHERE payment_status='paid'")),
-    payments_unpaid: one("SELECT COUNT(*) AS v FROM campaigns WHERE payment_status='unpaid' AND status!='rejected'"),
+    budget_total: money(one("SELECT COALESCE(SUM(budget_cents),0) AS v FROM ad_requests WHERE status IN ('approved','in_distribution','completed')")),
+    payouts_pending: money(one("SELECT COALESCE(SUM(amount_cents),0) AS v FROM earnings_ledger WHERE status='due'")),
+    earnings_due: money(one("SELECT COALESCE(SUM(amount_cents),0) AS v FROM earnings_ledger WHERE status='due'")),
+    earnings_paid: money(one("SELECT COALESCE(SUM(amount_cents),0) AS v FROM earnings_ledger WHERE status='paid'")),
+    payouts_paid: money(one("SELECT COALESCE(SUM(amount_cents),0) AS v FROM earnings_ledger WHERE status='paid'")),
+    payments_claimed: one("SELECT COUNT(*) AS v FROM ad_requests WHERE payment_status='claimed'"),
+    payments_paid_total: money(one("SELECT COALESCE(SUM(budget_cents),0) AS v FROM ad_requests WHERE payment_status='paid'")),
+    payments_unpaid: one("SELECT COUNT(*) AS v FROM ad_requests WHERE payment_status='unpaid' AND status!='rejected'"),
     platform_share_percent: PLATFORM_SHARE_PERCENT,
     admin_auto_login: ADMIN_AUTO_LOGIN,
     platform_revenue: money(
       Math.round(
-        (one("SELECT COALESCE(SUM(budget_cents),0) AS v FROM campaigns WHERE status IN ('approved','ended')") *
+        (one("SELECT COALESCE(SUM(budget_cents),0) AS v FROM ad_requests WHERE status IN ('approved','in_distribution','completed')") *
           PLATFORM_SHARE_PERCENT) / 100
       )
     ),
@@ -839,10 +1018,10 @@ GET('/api/admin/overview', async ({ res, user }) => {
   const topApps = db
     .prepare(
       `SELECT a.id, a.name, a.platform, u.email,
-              (SELECT COUNT(*) FROM events e WHERE e.app_id=a.id AND e.type='impression') AS impressions,
-              (SELECT COUNT(*) FROM events e WHERE e.app_id=a.id AND e.type='click') AS clicks,
-              (SELECT COALESCE(SUM(amount_cents),0) FROM payouts p WHERE p.app_id=a.id) AS earn_cents
-       FROM apps a JOIN users u ON u.id=a.user_id
+              (SELECT COUNT(*) FROM events e WHERE e.game_id=a.id AND e.type='impression') AS impressions,
+              (SELECT COUNT(*) FROM events e WHERE e.game_id=a.id AND e.type='click') AS clicks,
+              (SELECT COALESCE(SUM(amount_cents),0) FROM earnings_ledger p WHERE p.game_id=a.id) AS earn_cents
+       FROM games a JOIN users u ON u.id=a.user_id
        ORDER BY impressions DESC LIMIT 8`
     )
     .all();
@@ -854,27 +1033,32 @@ GET('/api/admin/overview', async ({ res, user }) => {
   });
 });
 
-GET('/api/admin/campaigns', async ({ res, user, query }) => {
+GET('/api/admin/requests', async ({ res, user, query }) => {
   if (!requireRole(res, user, 'admin')) return;
-  const status = query.get('status') || 'pending';
+  const status = query.get('status') || 'pending_review';
   const rows = db
     .prepare(
       `SELECT c.*, u.name AS advertiser_name, u.email AS advertiser_email, u.company AS advertiser_company,
-              (SELECT COUNT(*) FROM campaign_apps ca WHERE ca.campaign_id=c.id) AS apps_count,
-              (SELECT COUNT(*) FROM events e WHERE e.campaign_id=c.id AND e.type='impression') AS impressions,
-              (SELECT COUNT(*) FROM events e WHERE e.campaign_id=c.id AND e.type='click') AS clicks
-       FROM campaigns c JOIN users u ON u.id=c.advertiser_id
+              (SELECT COUNT(*) FROM ad_placements ca WHERE ca.request_id=c.id) AS apps_count,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id=c.id AND e.type='impression') AS impressions,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id=c.id AND e.type='click') AS clicks
+       FROM ad_requests c JOIN users u ON u.id=c.advertiser_id
        WHERE (? = 'all' OR c.status = ?)
        ORDER BY c.created_at DESC LIMIT 200`
     )
     .all(status, status);
   sendJSON(res, 200, {
     ok: true,
-    campaigns: rows.map((c) => ({ ...c, budget: money(c.budget_cents) })),
+    requests: rows.map((c) => ({
+      ...c,
+      budget: money(c.budget_cents),
+      status_label: (REQUEST_STATUS[c.status] || {}).label || c.status,
+    })),
+    ad_requests: rows.map((c) => ({ ...c, budget: money(c.budget_cents) })),
   });
 });
 
-GET('/api/admin/campaigns/:id', async ({ res, user, params }) => {
+GET('/api/admin/requests/:id', async ({ res, user, params }) => {
   if (!requireRole(res, user, 'admin')) return;
   const c = campaignFull(params.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
@@ -882,19 +1066,19 @@ GET('/api/admin/campaigns/:id', async ({ res, user, params }) => {
 });
 
 /** المعلن بلّغ إنه بعت الفلوس (بيتحوّل لـ"بانتظار تأكيد الدفع") */
-POST('/api/campaigns/:id/pay', async ({ res, user, params, body }) => {
+POST('/api/requests/:id/pay', async ({ res, user, params, body }) => {
   if (!requireRole(res, user, 'advertiser')) return;
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ? AND advertiser_id = ?').get(params.id, user.id);
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ? AND advertiser_id = ?').get(params.id, user.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
   if (c.status === 'rejected') return sendJSON(res, 409, { error: 'campaign_rejected' });
   if (c.payment_status === 'paid')
     return sendJSON(res, 409, { error: 'already_paid', message: 'الحملة مدفوعة بالفعل.' });
 
   db.prepare(
-    "UPDATE campaigns SET payment_status='claimed', payment_method='whatsapp', payment_note=? WHERE id=?"
+    "UPDATE ad_requests SET payment_status='claimed', payment_method='whatsapp', payment_note=? WHERE id=?"
   ).run(String(body.note || '').trim() || null, c.id);
   db.prepare(
-    'INSERT INTO payment_log (id, campaign_id, action, method, ref, amount_cents, note, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)'
+    'INSERT INTO payment_log (id, request_id, action, method, ref, amount_cents, note, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)'
   ).run(
     uid('paylog_'),
     c.id,
@@ -914,27 +1098,27 @@ POST('/api/campaigns/:id/pay', async ({ res, user, params, body }) => {
 });
 
 /** الإدارة بتأكد الدفع أو ترفضه */
-POST('/api/admin/campaigns/:id/payment', async ({ res, user, params, body }) => {
+POST('/api/admin/requests/:id/payment', async ({ res, user, params, body }) => {
   if (!requireRole(res, user, 'admin')) return;
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(params.id);
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(params.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
   const action = String(body.action || '');
   if (!['confirm', 'reject'].includes(action)) return sendJSON(res, 400, { error: 'action_invalid' });
 
   if (action === 'confirm') {
-    db.prepare("UPDATE campaigns SET payment_status='paid', paid_at=?, payment_note=? WHERE id=?").run(
+    db.prepare("UPDATE ad_requests SET payment_status='paid', paid_at=?, payment_note=? WHERE id=?").run(
       nowISO(),
       String(body.note || '').trim() || c.payment_note || null,
       c.id
     );
   } else {
-    db.prepare("UPDATE campaigns SET payment_status='unpaid', payment_note=? WHERE id=?").run(
+    db.prepare("UPDATE ad_requests SET payment_status='unpaid', payment_note=? WHERE id=?").run(
       String(body.note || '').trim() || null,
       c.id
     );
   }
   db.prepare(
-    'INSERT INTO payment_log (id, campaign_id, action, method, ref, amount_cents, note, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)'
+    'INSERT INTO payment_log (id, request_id, action, method, ref, amount_cents, note, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)'
   ).run(
     uid('paylog_'),
     c.id,
@@ -949,107 +1133,233 @@ POST('/api/admin/campaigns/:id/payment', async ({ res, user, params, body }) => 
   sendJSON(res, 200, { ok: true, campaign: campaignFull(c.id) });
 });
 
-POST('/api/admin/campaigns/:id/approve', async ({ res, user, params, body }) => {
+POST('/api/admin/requests/:id/approve', async ({ res, user, params, body }) => {
   if (!requireRole(res, user, 'admin')) return;
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(params.id);
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(params.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
   if (c.status === 'rejected') return sendJSON(res, 409, { error: 'already_rejected' });
-  if (c.payment_status !== 'paid')
-    return sendJSON(res, 409, {
-      error: 'payment_required',
-      message: 'الحملة مش مدفوعة. أكّد الدفع الأول قبل ما تشتغل.',
-    });
+  if (REQUIRE_PAYMENT && c.payment_status !== 'paid')
+    return sendJSON(res, 409, { error: 'payment_required', message: 'الطلب مش مدفوع. أكّد الدفع الأول.' });
 
-  const hasDist = db.prepare('SELECT COUNT(*) AS c FROM campaign_apps WHERE campaign_id = ?').get(c.id).c > 0;
-  db.prepare("UPDATE campaigns SET status='approved', decided_at=?, admin_note=? WHERE id=?").run(
+  const hasDist = db.prepare('SELECT COUNT(*) AS c FROM ad_placements WHERE request_id = ?').get(c.id).c > 0;
+  const nextStatus = hasDist ? 'in_distribution' : 'approved';
+  db.prepare('UPDATE ad_requests SET status = ?, decided_at = ?, admin_note = ? WHERE id = ?').run(
+    nextStatus,
     nowISO(),
     String(body.admin_note || '').trim() || c.admin_note || null,
     c.id
   );
-  if (hasDist) recomputePayouts(c.id);
-  sendJSON(res, 200, { ok: true, campaign: campaignFull(c.id), distributed: hasDist });
+  if (hasDist) refreshLedger(c.id);
+  notify(c.advertiser_id, 'request_approved', 'تم قبول طلب الإعلان', 'الطلب: ' + c.title, { request_id: c.id });
+  sendJSON(res, 200, { ok: true, request: campaignFull(c.id), campaign: campaignFull(c.id), distributed: hasDist });
 });
 
-POST('/api/admin/campaigns/:id/reject', async ({ res, user, params, body }) => {
+POST('/api/admin/requests/:id/reject', async ({ res, user, params, body }) => {
   if (!requireRole(res, user, 'admin')) return;
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(params.id);
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(params.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
-  db.prepare("UPDATE campaigns SET status='rejected', decided_at=?, admin_note=? WHERE id=?").run(
+  const reason = String(body.admin_note || body.reason || '').trim() || null;
+  db.prepare("UPDATE ad_requests SET status = 'rejected', decided_at = ?, admin_note = ? WHERE id = ?").run(
     nowISO(),
-    String(body.admin_note || '').trim() || null,
+    reason,
     c.id
   );
-  db.prepare("DELETE FROM payouts WHERE campaign_id = ? AND status='pending'").run(c.id);
+  db.prepare('UPDATE ad_placements SET status = ? WHERE request_id = ?').run('paused', c.id);
+  db.prepare("DELETE FROM earnings_ledger WHERE request_id = ? AND status = 'due'").run(c.id);
+  notify(c.advertiser_id, 'request_rejected', 'تم رفض طلب الإعلان', 'الطلب: ' + c.title + (reason ? '\nالسبب: ' + reason : ''), {
+    request_id: c.id,
+  });
   sendJSON(res, 200, { ok: true });
 });
 
-POST('/api/admin/campaigns/:id/status', async ({ res, user, params, body }) => {
+POST('/api/admin/requests/:id/status', async ({ res, user, params, body }) => {
   if (!requireRole(res, user, 'admin')) return;
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(params.id);
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(params.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
   const status = String(body.status || '');
-  if (!['approved', 'paused', 'ended'].includes(status))
-    return sendJSON(res, 400, { error: 'status_invalid' });
-  db.prepare('UPDATE campaigns SET status = ? WHERE id = ?').run(status, c.id);
-  sendJSON(res, 200, { ok: true, campaign: campaignFull(c.id) });
+  if (!REQUEST_STATUS[status]) return sendJSON(res, 400, { error: 'status_invalid', message: 'حالة الطلب مش معروفة.' });
+  db.prepare('UPDATE ad_requests SET status = ? WHERE id = ?').run(status, c.id);
+  const label = (REQUEST_STATUS[status] || {}).label || status;
+  notify(c.advertiser_id, 'request_status', 'تحديث حالة طلبك: ' + label, 'الطلب: ' + c.title, { request_id: c.id });
+  sendJSON(res, 200, { ok: true, request: campaignFull(c.id), campaign: campaignFull(c.id) });
 });
 
 /**
  * توزيع الحملة على التطبيقات.
- * body: { items: [{ app_id, weight, share_percent }], admin_note? }
+ * body: { items: [{ game_id, weight, share_percent }], admin_note? }
  * لو share_percent مش متحدد، بيتحسب تلقائيًا من الأوزان.
  */
-POST('/api/admin/campaigns/:id/distribute', async ({ res, user, params, body }) => {
+POST('/api/admin/requests/:id/distribute', async ({ res, user, params, body }) => {
   if (!requireRole(res, user, 'admin')) return;
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(params.id);
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(params.id);
   if (!c) return sendJSON(res, 404, { error: 'not_found' });
-  if (c.status === 'rejected') return sendJSON(res, 409, { error: 'campaign_rejected' });
+  if (c.status === 'rejected') return sendJSON(res, 409, { error: 'request_rejected', message: 'الطلب مرفوض.' });
+  if (!['approved', 'in_distribution'].includes(c.status))
+    return sendJSON(res, 409, {
+      error: 'not_approved',
+      message: 'لازم تقبل الطلب الأول، وبعدها توزّعه على الألعاب.',
+    });
 
-  const items = Array.isArray(body.items) ? body.items : [];
+  const items = Array.isArray(body.items)
+    ? body.items
+    : body.game_id
+    ? [body]
+    : [];
+  if (!items.length) return sendJSON(res, 400, { error: 'no_games', message: 'اختار لعبة واحدة على الأقل.' });
+
   const clean = [];
   for (const it of items) {
-    const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(String(it.app_id || ''));
-    if (!app) continue;
-    const weight = Math.max(1, Math.min(1000, Math.round(Number(it.weight) || 1)));
-    const share = it.share_percent === undefined || it.share_percent === null || it.share_percent === ''
-      ? null
-      : Math.max(0, Math.min(100, Number(it.share_percent)));
-    clean.push({ app, weight, share });
+    const game = db.prepare('SELECT * FROM games WHERE id = ?').get(String(it.game_id || ''));
+    if (!game) continue;
+    const weight = Math.max(1, Math.min(1000, Math.round(Number(it.weight) || 10)));
+    const mode = earningModeByKey(String(it.earning_mode || 'percent')) ? String(it.earning_mode || 'percent') : 'percent';
+    const rate = Math.max(0, Number(it.earning_rate === undefined ? it.share_percent : it.earning_rate) || 0);
+    let share = mode === 'percent' ? Math.min(100, rate) : 0;
+    if (it.share_percent !== undefined && it.share_percent !== null && it.share_percent !== '' && mode === 'percent')
+      share = Math.max(0, Math.min(100, Number(it.share_percent) || 0));
+    clean.push({ game, weight, mode, rate: mode === 'percent' ? share : rate, share });
   }
-  if (!clean.length)
-    return sendJSON(res, 400, { error: 'no_apps', message: 'اختار تطبيق واحد على الأقل للتوزيع.' });
+  if (!clean.length) return sendJSON(res, 400, { error: 'no_games', message: 'مفيش لعبة صحيحة في التوزيع.' });
 
-  const totalWeight = clean.reduce((s, x) => s + x.weight, 0);
-  let shares = clean.map((x) =>
-    x.share !== null ? x.share : +((x.weight / totalWeight) * 100).toFixed(2)
-  );
-  // لو فيه نسب متحددة يدويًا، الباقي يتوزع بالنسبة
-  const fixedSum = clean.reduce((s, x, i) => s + (x.share !== null ? shares[i] : 0), 0);
-  const freeIdx = clean.map((x, i) => (x.share === null ? i : -1)).filter((i) => i >= 0);
-  if (freeIdx.length && fixedSum < 100) {
-    const rest = 100 - fixedSum;
-    const freeWeight = freeIdx.reduce((s, i) => s + clean[i].weight, 0);
-    shares = shares.map((v, i) =>
-      freeIdx.includes(i) ? +((clean[i].weight / freeWeight) * rest).toFixed(2) : v
-    );
-  }
+  // مجموع النسب (وضع النسبة) مينفعش يعدي 100% مع باقي التوزيعات
+  const others = db
+    .prepare(
+      `SELECT COALESCE(SUM(share_percent),0) AS s FROM ad_placements
+       WHERE request_id = ? AND earning_mode = 'percent' AND status = 'active'
+         AND game_id NOT IN (${clean.map(() => '?').join(',') || "''"})`
+    )
+    .get(c.id, ...clean.map((x) => x.game.id)).s;
+  const totalShare = others + clean.filter((x) => x.mode === 'percent').reduce((s, x) => s + x.share, 0);
+  if (totalShare > 100.01)
+    return sendJSON(res, 400, {
+      error: 'share_over_100',
+      message: 'مجموع نسب الألعاب ' + Math.round(totalShare * 100) / 100 + '% — لازم يفضل 100% أو أقل.',
+    });
 
-  db.prepare('DELETE FROM campaign_apps WHERE campaign_id = ?').run(c.id);
-  const ins = db.prepare(
-    'INSERT INTO campaign_apps (id, campaign_id, app_id, weight, share_percent, status, created_at) VALUES (?,?,?,?,?,?,?)'
+  const up = db.prepare(
+    `INSERT INTO ad_placements (id, request_id, game_id, weight, share_percent, earning_mode, earning_rate, status, created_at)
+     VALUES (?,?,?,?,?,?,?, 'active', ?)
+     ON CONFLICT(request_id, game_id) DO UPDATE SET
+       weight = excluded.weight, share_percent = excluded.share_percent,
+       earning_mode = excluded.earning_mode, earning_rate = excluded.earning_rate, status = 'active'`
   );
-  clean.forEach((x, i) => {
-    ins.run(uid('ca_'), c.id, x.app.id, x.weight, shares[i], 'active', nowISO());
+  clean.forEach((x) => {
+    up.run(uid('plc_'), c.id, x.game.id, x.weight, x.share, x.mode, x.rate, nowISO());
   });
 
   if (body.admin_note !== undefined) {
-    db.prepare('UPDATE campaigns SET admin_note = ? WHERE id = ?').run(
+    db.prepare('UPDATE ad_requests SET admin_note = ? WHERE id = ?').run(
       String(body.admin_note || '').trim() || null,
       c.id
     );
   }
-  recomputePayouts(c.id);
-  sendJSON(res, 200, { ok: true, campaign: campaignFull(c.id) });
+  db.prepare("UPDATE ad_requests SET status = 'in_distribution' WHERE id = ? AND status = 'approved'").run(c.id);
+  refreshLedger(c.id);
+
+  const names = clean.map((x) => x.game.name).join('، ');
+  notify(c.advertiser_id, 'request_distributed', 'تم توزيع طلبك على ' + clean.length + ' لعبة', 'الطلب: ' + c.title + '\nالألعاب: ' + names, {
+    request_id: c.id,
+  });
+  sendJSON(res, 200, { ok: true, request: campaignFull(c.id), campaign: campaignFull(c.id) });
+});
+
+PATCH('/api/admin/requests/:id/placements/:gameId', async ({ res, user, params, body }) => {
+  if (!requireRole(res, user, 'admin')) return;
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(params.id);
+  if (!c) return sendJSON(res, 404, { error: 'not_found' });
+  const row = db
+    .prepare('SELECT * FROM ad_placements WHERE request_id = ? AND game_id = ?')
+    .get(c.id, params.gameId);
+  if (!row) return sendJSON(res, 404, { error: 'placement_not_found' });
+
+  const weight = body.weight !== undefined ? Math.max(1, Math.min(1000, Math.round(Number(body.weight) || row.weight))) : row.weight;
+  const mode = body.earning_mode !== undefined ? String(body.earning_mode) : row.earning_mode || 'percent';
+  if (!earningModeByKey(mode)) return sendJSON(res, 400, { error: 'earning_mode_invalid' });
+  const rate =
+    body.earning_rate !== undefined
+      ? Math.max(0, Number(body.earning_rate) || 0)
+      : body.share_percent !== undefined
+      ? Math.max(0, Number(body.share_percent) || 0)
+      : Number(row.earning_rate || row.share_percent || 0);
+  const share = mode === 'percent' ? Math.min(100, rate) : 0;
+  const status = ['active', 'paused'].includes(body.status) ? body.status : row.status;
+
+  db.prepare(
+    'UPDATE ad_placements SET weight = ?, share_percent = ?, earning_mode = ?, earning_rate = ?, status = ? WHERE id = ?'
+  ).run(weight, share, mode, mode === 'percent' ? share : rate, status, row.id);
+  refreshLedger(c.id);
+  sendJSON(res, 200, { ok: true, request: campaignFull(c.id) });
+});
+
+DELETE('/api/admin/requests/:id/placements/:gameId', async ({ res, user, params }) => {
+  if (!requireRole(res, user, 'admin')) return;
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(params.id);
+  if (!c) return sendJSON(res, 404, { error: 'not_found' });
+  db.prepare('DELETE FROM ad_placements WHERE request_id = ? AND game_id = ?').run(c.id, params.gameId);
+  db.prepare("DELETE FROM earnings_ledger WHERE request_id = ? AND game_id = ? AND status = 'due'").run(c.id, params.gameId);
+  refreshLedger(c.id);
+  sendJSON(res, 200, { ok: true, request: campaignFull(c.id) });
+});
+
+/** تعديل بيانات الطلب أو صورته قبل/بعد القبول */
+PATCH('/api/admin/requests/:id', async ({ res, user, params, body }) => {
+  if (!requireRole(res, user, 'admin')) return;
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(params.id);
+  if (!c) return sendJSON(res, 404, { error: 'not_found' });
+  const pick = (k, fallback) => (body[k] === undefined ? fallback : String(body[k]).trim() || null);
+  const title = pick('title', c.title);
+  if (!title || title.length < 2) return sendJSON(res, 400, { error: 'title_required', message: 'عنوان الإعلان مطلوب.' });
+  const clickUrl = pick('click_url', c.click_url);
+  if (!/^https?:\/\/.+/i.test(clickUrl || ''))
+    return sendJSON(res, 400, { error: 'click_url_invalid', message: 'لينك الوجهة لازم يبدأ بـhttp أو https.' });
+  const placement = body.placement !== undefined ? String(body.placement) : c.placement;
+  if (!placementByKey(placement)) return sendJSON(res, 400, { error: 'placement_invalid' });
+  const budget = body.budget === undefined ? c.budget_cents / 100 : Number(body.budget);
+  if (!(budget >= MIN_BUDGET_EGP)) return sendJSON(res, 400, { error: 'budget_too_low' });
+  const duration =
+    body.duration_days === undefined
+      ? c.duration_days
+      : body.duration_days === '' || body.duration_days === null
+      ? null
+      : Math.max(1, Math.min(365, Math.round(Number(body.duration_days) || 0)));
+
+  db.prepare(
+    `UPDATE ad_requests SET brand = ?, title = ?, body = ?, image_url = ?, click_url = ?, cta = ?,
+       placement = ?, budget_cents = ?, duration_days = ?, objective = ?, admin_note = ?,
+       contact_name = ?, contact_phone = ?, contact_email = ? WHERE id = ?`
+  ).run(
+    pick('brand', c.brand),
+    title,
+    pick('body', c.body),
+    pick('image_url', c.image_url),
+    clickUrl,
+    pick('cta', c.cta),
+    placement,
+    Math.round(budget * 100),
+    duration,
+    pick('objective', c.objective),
+    pick('admin_note', c.admin_note),
+    pick('contact_name', c.contact_name),
+    pick('contact_phone', c.contact_phone),
+    pick('contact_email', c.contact_email),
+    c.id
+  );
+  refreshLedger(c.id);
+  notify(c.advertiser_id, 'request_edited', 'الإدارة عدّلت بيانات طلبك', 'الطلب: ' + title, { request_id: c.id });
+  sendJSON(res, 200, { ok: true, request: campaignFull(c.id), campaign: campaignFull(c.id) });
+});
+
+POST('/api/admin/games/:id/status', async ({ res, user, params, body }) => {
+  if (!requireRole(res, user, 'admin')) return;
+  const g = db.prepare('SELECT * FROM games WHERE id = ?').get(params.id);
+  if (!g) return sendJSON(res, 404, { error: 'not_found' });
+  const status = String(body.status || '');
+  if (!GAME_STATUS[status]) return sendJSON(res, 400, { error: 'status_invalid', message: 'حالة اللعبة مش معروفة.' });
+  db.prepare('UPDATE games SET status = ? WHERE id = ?').run(status, g.id);
+  notify(g.user_id, 'game_' + status, 'حالة لعبتك اتغيّرت: ' + ((GAME_STATUS[status] || {}).label || status), 'اللعبة: ' + g.name, {
+    game_id: g.id,
+  });
+  sendJSON(res, 200, { ok: true, game: gameWithStats(g.id) });
 });
 
 GET('/api/admin/publishers', async ({ res, user }) => {
@@ -1057,11 +1367,11 @@ GET('/api/admin/publishers', async ({ res, user }) => {
   const rows = db
     .prepare(
       `SELECT u.id, u.name, u.email, u.company, u.phone, u.created_at, u.status,
-              (SELECT COUNT(*) FROM apps a WHERE a.user_id=u.id) AS apps,
-              (SELECT COUNT(*) FROM events e WHERE e.app_id IN (SELECT id FROM apps WHERE user_id=u.id) AND e.type='impression') AS impressions,
-              (SELECT COUNT(*) FROM events e WHERE e.app_id IN (SELECT id FROM apps WHERE user_id=u.id) AND e.type='click') AS clicks,
-              (SELECT COALESCE(SUM(amount_cents),0) FROM payouts p WHERE p.publisher_id=u.id) AS earn_cents,
-              (SELECT COALESCE(SUM(amount_cents),0) FROM payouts p WHERE p.publisher_id=u.id AND p.status='pending') AS pending_cents
+              (SELECT COUNT(*) FROM games a WHERE a.user_id=u.id) AS games,
+              (SELECT COUNT(*) FROM events e WHERE e.game_id IN (SELECT id FROM games WHERE user_id=u.id) AND e.type='impression') AS impressions,
+              (SELECT COUNT(*) FROM events e WHERE e.game_id IN (SELECT id FROM games WHERE user_id=u.id) AND e.type='click') AS clicks,
+              (SELECT COALESCE(SUM(amount_cents),0) FROM earnings_ledger p WHERE p.publisher_id=u.id) AS earn_cents,
+              (SELECT COALESCE(SUM(amount_cents),0) FROM earnings_ledger p WHERE p.publisher_id=u.id AND p.status='pending') AS pending_cents
        FROM users u WHERE u.role='publisher' ORDER BY u.created_at DESC LIMIT 200`
     )
     .all();
@@ -1076,9 +1386,9 @@ GET('/api/admin/advertisers', async ({ res, user }) => {
   const rows = db
     .prepare(
       `SELECT u.id, u.name, u.email, u.company, u.phone, u.created_at, u.status,
-              (SELECT COUNT(*) FROM campaigns c WHERE c.advertiser_id=u.id) AS campaigns,
-              (SELECT COALESCE(SUM(budget_cents),0) FROM campaigns c WHERE c.advertiser_id=u.id AND c.status IN ('approved','ended')) AS budget_cents,
-              (SELECT COUNT(*) FROM events e WHERE e.campaign_id IN (SELECT id FROM campaigns WHERE advertiser_id=u.id) AND e.type='impression') AS impressions
+              (SELECT COUNT(*) FROM ad_requests c WHERE c.advertiser_id=u.id) AS ad_requests,
+              (SELECT COALESCE(SUM(budget_cents),0) FROM ad_requests c WHERE c.advertiser_id=u.id AND c.status IN ('approved','ended')) AS budget_cents,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id IN (SELECT id FROM ad_requests WHERE advertiser_id=u.id) AND e.type='impression') AS impressions
        FROM users u WHERE u.role='advertiser' ORDER BY u.created_at DESC LIMIT 200`
     )
     .all();
@@ -1088,50 +1398,77 @@ GET('/api/admin/advertisers', async ({ res, user }) => {
   });
 });
 
-GET('/api/admin/apps', async ({ res, user }) => {
+GET('/api/admin/games', async ({ res, user }) => {
   if (!requireRole(res, user, 'admin')) return;
   const rows = db
     .prepare(
       `SELECT a.*, u.name AS publisher_name, u.email AS publisher_email,
-              (SELECT COUNT(*) FROM events e WHERE e.app_id=a.id AND e.type='impression') AS impressions,
-              (SELECT COUNT(*) FROM events e WHERE e.app_id=a.id AND e.type='click') AS clicks,
-              (SELECT COUNT(*) FROM campaign_apps ca WHERE ca.app_id=a.id AND ca.status='active') AS campaigns_count,
-              (SELECT COALESCE(SUM(amount_cents),0) FROM payouts p WHERE p.app_id=a.id) AS earn_cents
-       FROM apps a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200`
+              (SELECT COUNT(*) FROM events e WHERE e.game_id=a.id AND e.type='impression') AS impressions,
+              (SELECT COUNT(*) FROM events e WHERE e.game_id=a.id AND e.type='click') AS clicks,
+              (SELECT COUNT(*) FROM ad_placements ca WHERE ca.game_id=a.id AND ca.status='active') AS campaigns_count,
+              (SELECT COALESCE(SUM(amount_cents),0) FROM earnings_ledger p WHERE p.game_id=a.id) AS earn_cents
+       FROM games a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 200`
     )
     .all();
   sendJSON(res, 200, {
     ok: true,
-    apps: rows.map((r) => ({ ...r, earn: money(r.earn_cents) })),
+    games: rows.map((r) => ({ ...r, earn: money(r.earn_cents) })),
   });
 });
 
-GET('/api/admin/payouts', async ({ res, user, query }) => {
+GET('/api/admin/earnings', async ({ res, user, query }) => {
   if (!requireRole(res, user, 'admin')) return;
   const status = query.get('status') || 'all';
   const rows = db
     .prepare(
-      `SELECT p.*, c.title AS campaign_title, a.name AS app_name, u.name AS publisher_name, u.email AS publisher_email
-       FROM payouts p JOIN campaigns c ON c.id=p.campaign_id
-       JOIN apps a ON a.id=p.app_id JOIN users u ON u.id=p.publisher_id
+      `SELECT p.*, c.title AS request_title, c.title AS campaign_title, c.budget_cents,
+              a.name AS game_name, a.name AS app_name, u.name AS publisher_name, u.email AS publisher_email,
+              pl.earning_mode, pl.earning_rate, pl.share_percent,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id=p.request_id AND e.game_id=p.game_id AND e.type='impression') AS live_impressions,
+              (SELECT COUNT(*) FROM events e WHERE e.request_id=p.request_id AND e.game_id=p.game_id AND e.type='click') AS live_clicks
+       FROM earnings_ledger p JOIN ad_requests c ON c.id=p.request_id
+       JOIN games a ON a.id=p.game_id JOIN users u ON u.id=p.publisher_id
+       LEFT JOIN ad_placements pl ON pl.request_id=p.request_id AND pl.game_id=p.game_id
        WHERE (?='all' OR p.status=?) ORDER BY p.created_at DESC LIMIT 300`
     )
     .all(status, status);
-  sendJSON(res, 200, { ok: true, payouts: rows.map((r) => ({ ...r, amount: money(r.amount_cents) })) });
+  const list = rows.map((r) => ({
+    ...r,
+    impressions: r.live_impressions,
+    clicks: r.live_clicks,
+    amount: money(r.status === 'due' ? liveEarningCents(r) : r.amount_cents),
+  }));
+  sendJSON(res, 200, { ok: true, payouts: list, earnings: list });
 });
 
-POST('/api/admin/payouts/recompute', async ({ res, user }) => {
+POST('/api/admin/earnings/recompute', async ({ res, user }) => {
   if (!requireRole(res, user, 'admin')) return;
-  const ids = db.prepare("SELECT DISTINCT id FROM campaigns WHERE status IN ('approved','ended','paused')").all();
-  for (const r of ids) recomputePayouts(r.id);
-  sendJSON(res, 200, { ok: true, campaigns: ids.length });
+  const ids = db.prepare("SELECT DISTINCT id FROM ad_requests WHERE status IN ('approved','in_distribution','completed')").all();
+  for (const r of ids) refreshLedger(r.id);
+  sendJSON(res, 200, { ok: true, ad_requests: ids.length });
 });
 
-POST('/api/admin/payouts/:id/pay', async ({ res, user, params }) => {
+POST('/api/admin/earnings/:id/pay', async ({ res, user, params }) => {
   if (!requireRole(res, user, 'admin')) return;
-  const p = db.prepare('SELECT * FROM payouts WHERE id = ?').get(params.id);
+  const p = db.prepare('SELECT * FROM earnings_ledger WHERE id = ?').get(params.id);
   if (!p) return sendJSON(res, 404, { error: 'not_found' });
-  db.prepare("UPDATE payouts SET status='paid', paid_at=? WHERE id=?").run(nowISO(), p.id);
+  // نحسب المبلغ النهائي قبل الاعتماد
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(p.request_id);
+  const pl = db.prepare('SELECT * FROM ad_placements WHERE request_id = ? AND game_id = ?').get(p.request_id, p.game_id);
+  if (c && pl) {
+    const s = db
+      .prepare(
+        `SELECT
+          (SELECT COUNT(*) FROM events e WHERE e.request_id=? AND e.game_id=? AND e.type='impression') AS live_impressions,
+          (SELECT COUNT(*) FROM events e WHERE e.request_id=? AND e.game_id=? AND e.type='click') AS live_clicks`
+      )
+      .get(p.request_id, p.game_id, p.request_id, p.game_id);
+    const cents = liveEarningCents({ ...pl, ...s, budget_cents: c.budget_cents });
+    db.prepare('UPDATE earnings_ledger SET amount_cents = ?, impressions = ?, clicks = ? WHERE id = ?').run(
+      cents, s.live_impressions, s.live_clicks, p.id
+    );
+  }
+  db.prepare("UPDATE earnings_ledger SET status='paid', paid_at=? WHERE id=?").run(nowISO(), p.id);
   sendJSON(res, 200, { ok: true });
 });
 
@@ -1195,7 +1532,7 @@ POST('/api/upload', async ({ req, res, user }) => {
 /* ------------------------------------------------------------------ */
 function appByKey(key) {
   if (!key) return null;
-  return db.prepare('SELECT * FROM apps WHERE api_key = ?').get(String(key));
+  return db.prepare('SELECT * FROM games WHERE api_key = ?').get(String(key));
 }
 
 function absolutize(req, url) {
@@ -1208,31 +1545,36 @@ function absolutize(req, url) {
  * اختيار الحملة: كل الحملات الموزّعة على التطبيق اللي جاهزة،
  * وبعدها اختيار عشوائي مرجّح بالوزن اللي الإدارة حددته.
  */
-function pickCampaign(app, placement) {
+function pickCampaign(game, placement) {
   const rows = db
     .prepare(
-      `SELECT c.*, ca.weight, ca.share_percent
-       FROM campaign_apps ca JOIN campaigns c ON c.id = ca.campaign_id
-       WHERE ca.app_id = ? AND ca.status = 'active' AND c.status = 'approved'
+      `SELECT ca.id AS placement_id, ca.weight, c.*
+       FROM ad_placements ca JOIN ad_requests c ON c.id = ca.request_id
+       WHERE ca.game_id = ? AND ca.status = 'active'
+         AND c.status IN ('approved','in_distribution')
          AND (? IS NULL OR c.placement = ?)`
     )
-    .all(app.id, placement || null, placement || null);
+    .all(game.id, placement, placement);
   if (!rows.length) return null;
   const total = rows.reduce((s, r) => s + Math.max(1, Number(r.weight) || 1), 0);
   let r = Math.random() * total;
+  let picked = rows[rows.length - 1];
   for (const row of rows) {
     r -= Math.max(1, Number(row.weight) || 1);
-    if (r <= 0) return row;
+    if (r <= 0) {
+      picked = row;
+      break;
+    }
   }
-  return rows[rows.length - 1];
+  return picked;
 }
 
-function recordEvent(req, campaign, app, type, sessionId) {
+function recordEvent(req, campaign, game, type, sessionId) {
   db.prepare(
-    'INSERT INTO events (campaign_id, app_id, type, placement, session_id, ip_hash, ua, created_at) VALUES (?,?,?,?,?,?,?,?)'
+    'INSERT INTO events (request_id, game_id, type, placement, session_id, ip_hash, ua, created_at) VALUES (?,?,?,?,?,?,?,?)'
   ).run(
     campaign.id,
-    app.id,
+    game.id,
     type,
     campaign.placement,
     sessionId || null,
@@ -1247,7 +1589,7 @@ function impressionRecentlyRecorded(campaignId, appId, sessionId) {
   const since = new Date(Date.now() - 30 * 60 * 1000).toISOString();
   return !!db
     .prepare(
-      "SELECT id FROM events WHERE campaign_id=? AND app_id=? AND session_id=? AND type='impression' AND created_at>=? LIMIT 1"
+      "SELECT id FROM events WHERE request_id=? AND game_id=? AND session_id=? AND type='impression' AND created_at>=? LIMIT 1"
     )
     .get(campaignId, appId, sessionId, since);
 }
@@ -1256,14 +1598,16 @@ GET('/api/v1/ping', async ({ res }) => {
   sendJSON(res, 200, { ok: true, service: 'dmp-ads', version: '1.1.0', time: nowISO() });
 });
 
-GET('/api/v1/app', async ({ req, res, query }) => {
-  const app = appByKey(query.get('key'));
-  if (!app) return sendJSON(res, 401, { ok: false, error: 'invalid_key', message: 'مفتاح الـAPI غلط.' });
-  if (app.status !== 'active')
-    return sendJSON(res, 403, { ok: false, error: 'app_disabled', message: 'التطبيق موقوف مؤقتًا.' });
+GET('/api/v1/game', async ({ req, res, query }) => {
+  const game = appByKey(query.get('key'));
+  if (!game) return sendJSON(res, 401, { ok: false, error: 'invalid_key', message: 'مفتاح الـAPI غلط.' });
+  if (game.status === 'pending_review')
+    return sendJSON(res, 403, { ok: false, error: 'game_pending', message: 'اللعبة لسه بانتظار مراجعة الإدارة.' });
+  if (game.status !== 'active')
+    return sendJSON(res, 403, { ok: false, error: 'game_disabled', message: 'اللعبة موقوفة مؤقتًا.' });
   sendJSON(res, 200, {
     ok: true,
-    app: { name: app.name, platform: app.platform },
+    game: { name: game.name, platform: game.platform },
     placements: PLACEMENTS.map((p) => ({ key: p.key, label: p.label, format: p.format })),
   });
 });
@@ -1272,16 +1616,18 @@ GET('/api/v1/ad', async ({ req, res, query }) => {
   if (!rateLimit('ad:' + clientIp(req), 600, 60_000))
     return sendJSON(res, 429, { ok: false, error: 'rate_limited' });
 
-  const app = appByKey(query.get('key'));
-  if (!app) return sendJSON(res, 401, { ok: false, error: 'invalid_key', message: 'مفتاح الـAPI غلط.' });
-  if (app.status !== 'active') return sendJSON(res, 403, { ok: false, error: 'app_disabled' });
+  const game = appByKey(query.get('key'));
+  if (!game) return sendJSON(res, 401, { ok: false, error: 'invalid_key', message: 'مفتاح الـAPI غلط.' });
+  if (game.status === 'pending_review')
+    return sendJSON(res, 403, { ok: false, error: 'game_pending', message: 'اللعبة لسه بانتظار مراجعة الإدارة.' });
+  if (game.status !== 'active') return sendJSON(res, 403, { ok: false, error: 'game_disabled' });
 
   const placement = query.get('placement') || null;
   if (placement && !placementByKey(placement))
     return sendJSON(res, 400, { ok: false, error: 'placement_invalid' });
 
   const sessionId = String(query.get('session') || '').slice(0, 64) || null;
-  const c = pickCampaign(app, placement);
+  const c = pickCampaign(game, placement);
   if (!c) return sendJSON(res, 200, { ok: true, ad: null, reason: 'no_fill' });
 
   const b = baseUrl(req);
@@ -1304,7 +1650,7 @@ GET('/api/v1/ad', async ({ req, res, query }) => {
       click: `${b}/api/v1/c/${c.id}${qs}`,
       event: `${b}/api/v1/events`,
     },
-    app: { name: app.name },
+    game: { name: game.name },
     served_at: nowISO(),
   });
 });
@@ -1314,14 +1660,14 @@ const GIF_1PX = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAI
 GET('/api/v1/i/:campaignId', async ({ req, res, params, query }) => {
   const id = String(params.campaignId || '').replace(/\.gif$/i, '');
   const key = query.get('key');
-  const app = key ? appByKey(key) : null;
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  const game = key ? appByKey(key) : null;
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(id);
   if (c) {
     // من غير مفتاح: نسجل على أول تطبيق موزّع عليه الحملة
-    let target = app;
+    let target = game;
     if (!target) {
-      const d = db.prepare('SELECT app_id FROM campaign_apps WHERE campaign_id = ? LIMIT 1').get(c.id);
-      target = d ? db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id) : null;
+      const d = db.prepare('SELECT game_id FROM ad_placements WHERE request_id = ? LIMIT 1').get(c.id);
+      target = d ? db.prepare('SELECT * FROM games WHERE id = ?').get(d.game_id) : null;
     }
     const s = query.get('s') || null;
     if (target && !impressionRecentlyRecorded(c.id, target.id, s)) recordEvent(req, c, target, 'impression', s);
@@ -1335,13 +1681,13 @@ GET('/api/v1/i/:campaignId', async ({ req, res, params, query }) => {
 
 GET('/api/v1/c/:campaignId', async ({ req, res, params, query }) => {
   const id = String(params.campaignId || '').replace(/\.gif$/i, '');
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(id);
   if (!c) return send(res, 404, 'not found', { 'Content-Type': 'text/plain; charset=utf-8' });
   const key = query.get('key');
   let target = key ? appByKey(key) : null;
   if (!target) {
-    const d = db.prepare('SELECT app_id FROM campaign_apps WHERE campaign_id = ? LIMIT 1').get(c.id);
-    target = d ? db.prepare('SELECT * FROM apps WHERE id = ?').get(d.app_id) : null;
+    const d = db.prepare('SELECT game_id FROM ad_placements WHERE request_id = ? LIMIT 1').get(c.id);
+    target = d ? db.prepare('SELECT * FROM games WHERE id = ?').get(d.game_id) : null;
   }
   if (target) recordEvent(req, c, target, 'click', query.get('s') || null);
   res.writeHead(302, { Location: c.click_url, 'Cache-Control': 'no-store' });
@@ -1351,16 +1697,16 @@ GET('/api/v1/c/:campaignId', async ({ req, res, params, query }) => {
 POST('/api/v1/events', async ({ req, res, body }) => {
   if (!rateLimit('ev:' + clientIp(req), 600, 60_000))
     return sendJSON(res, 429, { ok: false, error: 'rate_limited' });
-  const app = appByKey(body.key);
-  if (!app) return sendJSON(res, 401, { ok: false, error: 'invalid_key' });
+  const game = appByKey(body.key);
+  if (!game) return sendJSON(res, 401, { ok: false, error: 'invalid_key' });
   const type = body.type === 'click' ? 'click' : body.type === 'impression' ? 'impression' : null;
   if (!type) return sendJSON(res, 400, { ok: false, error: 'type_invalid' });
-  const c = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(String(body.campaign_id || body.ad_id || ''));
+  const c = db.prepare('SELECT * FROM ad_requests WHERE id = ?').get(String(body.request_id || body.ad_id || ''));
   if (!c) return sendJSON(res, 404, { ok: false, error: 'campaign_not_found' });
   const sessionId = String(body.session || '').slice(0, 64) || null;
-  if (type === 'impression' && impressionRecentlyRecorded(c.id, app.id, sessionId))
+  if (type === 'impression' && impressionRecentlyRecorded(c.id, game.id, sessionId))
     return sendJSON(res, 200, { ok: true, deduped: true });
-  recordEvent(req, c, app, type, sessionId);
+  recordEvent(req, c, game, type, sessionId);
   sendJSON(res, 200, { ok: true });
 });
 

@@ -10,23 +10,19 @@
 <body>
 <div class="app-shell">
   <aside class="side side-dark">
-    <a class="logo" href="/">
-      <span class="logo-mark"><span>&lt;/&gt;</span></span>
-      مصمم يبقى مبرمج
-    </a>
+    <a class="logo" href="/"><span class="logo-mark"><span>&lt;/&gt;</span></span> مصمم يبقى مبرمج</a>
     <div class="tiny muted" style="padding:0 12px 10px;font-weight:700">لوحة الإدارة</div>
-    <a class="side-link active" href="#" data-go="overview"><span class="ic">◔</span> <span>نظرة عامة</span></a>
-    <a class="side-link" href="#" data-go="campaigns"><span class="ic">✎</span> <span>الحملات</span> <span class="badge badge-warn" id="pendBadge" style="margin-inline-start:auto">0</span></a>
-    <a class="side-link" href="#" data-go="payouts"><span class="ic">₤</span> <span>المستحقات</span></a>
-    <a class="side-link" href="#" data-go="publishers"><span class="ic">☺</span> <span>أصحاب التطبيقات</span></a>
-    <a class="side-link" href="#" data-go="advertisers"><span class="ic">▤</span> <span>المعلنون</span></a>
-    <a class="side-link" href="#" data-go="apps"><span class="ic">▦</span> <span>التطبيقات</span></a>
+    <a class="side-link active" data-nav="ov" href="#"><span class="ic">◔</span> <span>نظرة عامة</span></a>
+    <a class="side-link" data-nav="req" href="#"><span class="ic">▦</span> <span>طلبات الإعلان</span></a>
+    <a class="side-link" data-nav="games" href="#"><span class="ic">▶</span> <span>الألعاب</span></a>
+    <a class="side-link" data-nav="money" href="#"><span class="ic">﷼</span> <span>الأرباح</span></a>
+    <a class="side-link" data-nav="people" href="#"><span class="ic">☰</span> <span>العملاء</span></a>
     <div class="side-foot">
       <div class="side-user">
         <div class="avatar" id="avatar">؟</div>
         <div style="min-width:0">
           <div style="font-weight:700;font-size:13.5px" id="userName">—</div>
-          <div class="tiny muted">أدمن</div>
+          <div class="tiny muted" id="userEmail">—</div>
         </div>
       </div>
       <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px" onclick="DMP.logout()">خروج</button>
@@ -35,489 +31,387 @@
 
   <main class="main">
     <div class="page-head">
-      <div>
-        <h1 id="pageTitle">نظرة عامة</h1>
-        <p id="pageSub">كل حاجة على الشبكة من مكان واحد.</p>
-      </div>
-      <button class="btn btn-ghost btn-sm" id="refreshBtn">↻ تحديث</button>
+      <div><h1 id="pageTitle">نظرة عامة</h1><p id="pageSub">كل حاجة في المنصة من مكان واحد.</p></div>
+      <button class="btn btn-ghost btn-sm" onclick="recomputeAll()">إعادة حساب الأرباح</button>
     </div>
 
-    <div class="stat-grid">
-      <div class="card stat"><div class="lbl">أصحاب تطبيقات</div><div class="val" id="kPublishers">0</div></div>
-      <div class="card stat"><div class="lbl">معلنون</div><div class="val" id="kAdvertisers">0</div></div>
-      <div class="card stat"><div class="lbl">التطبيقات</div><div class="val" id="kApps">0</div></div>
-      <div class="card stat"><div class="lbl">حملات معلّقة</div><div class="val" id="kPending">0</div><div class="delta" id="kClaimed">—</div></div>
-      <div class="card stat"><div class="lbl">حملات شغالة</div><div class="val" id="kActive">0</div></div>
-      <div class="card stat"><div class="lbl">ميزانيات شغالة</div><div class="val" id="kBudget" style="font-size:21px">0</div></div>
-      <div class="card stat"><div class="lbl">نصيب المنصة <span class="tiny muted" id="kPlatformPct"></span></div><div class="val" id="kPlatform" style="font-size:21px;color:var(--brand-dark)">0</div><div class="delta">من ميزانيات الحملات</div></div>
-      <div class="card stat"><div class="lbl">مستحقات معلّقة</div><div class="val" id="kPayouts" style="font-size:21px">0</div><div class="delta" id="kPayoutsSub">—</div></div>
-    </div>
+    <!-- نظرة عامة -->
+    <section id="secOv">
+      <div class="stat-grid" id="ovStats"></div>
+      <div class="card" style="margin-bottom:18px"><div class="card-head"><h3>آخر 14 يوم</h3></div>
+        <div class="card-pad"><div class="bars" id="ovChart"></div></div></div>
+      <div class="card"><div class="card-head"><h3>أكتر الألعاب نشاطًا</h3></div>
+        <div class="card-pad"><div class="table-wrap"><table id="ovTop"></table></div></div></div>
+    </section>
 
-    <div class="card" style="margin-bottom:22px">
-      <div class="card-head"><h3>آخر 14 يوم</h3><span class="tiny muted">ظهور (بنفسجي) / نقرات (أخضر)</span></div>
-      <div class="card-pad"><div class="bars" id="chart"></div></div>
-    </div>
+    <!-- طلبات الإعلان -->
+    <section id="secReq" class="hidden">
+      <div class="chips" id="reqFilters"></div>
+      <div class="card"><div class="card-pad"><div class="table-wrap"><table id="reqTable"></table></div></div></div>
+    </section>
 
-    <div id="panes">
-      <div data-pane="overview">
-        <div class="card">
-          <div class="card-head"><h3>أكتر التطبيقات ظهورًا</h3></div>
-          <div class="table-wrap" id="topApps"></div>
-        </div>
-      </div>
+    <!-- الألعاب -->
+    <section id="secGames" class="hidden">
+      <div class="card"><div class="card-pad"><div class="table-wrap"><table id="gamesTable"></table></div></div></div>
+    </section>
 
-      <div data-pane="campaigns" class="hidden">
-        <div class="row" style="margin-bottom:14px;gap:8px">
-          <button class="chip active" data-status="pending">معلّقة</button>
-          <button class="chip" data-status="approved">شغالة</button>
-          <button class="chip" data-status="rejected">مرفوضة</button>
-          <button class="chip" data-status="awaiting_payment">بانتظار الدفع</button>
-          <button class="chip" data-status="all">الكل</button>
-        </div>
-        <div class="card"><div class="table-wrap" id="campTable"></div></div>
-      </div>
+    <!-- الأرباح -->
+    <section id="secMoney" class="hidden">
+      <div class="chips" id="moneyFilters"></div>
+      <div class="card"><div class="card-pad"><div class="table-wrap"><table id="moneyTable"></table></div></div></div>
+    </section>
 
-      <div data-pane="payouts" class="hidden">
-        <div class="row-between" style="margin-bottom:14px">
-          <p class="small muted">المستحقات بتتحسب بنصيب المنصة الحالي (<span id="payPct">50</span>%).</p>
-          <button class="btn btn-ghost btn-sm" id="recomputeBtn">↻ إعادة حساب المستحقات</button>
-        </div>
-        <div class="card"><div class="table-wrap" id="payoutsTable"></div></div>
-      </div>
-
-      <div data-pane="publishers" class="hidden">
-        <div class="card"><div class="table-wrap" id="publishersTable"></div></div>
-      </div>
-
-      <div data-pane="advertisers" class="hidden">
-        <div class="card"><div class="table-wrap" id="advertisersTable"></div></div>
-      </div>
-
-      <div data-pane="apps" class="hidden">
-        <div class="card"><div class="table-wrap" id="appsTable"></div></div>
-      </div>
-    </div>
+    <!-- العملاء -->
+    <section id="secPeople" class="hidden">
+      <div class="card" style="margin-bottom:18px"><div class="card-head"><h3>أصحاب الألعاب</h3></div>
+        <div class="card-pad"><div class="table-wrap"><table id="pubTable"></table></div></div></div>
+      <div class="card"><div class="card-head"><h3>المعلنون</h3></div>
+        <div class="card-pad"><div class="table-wrap"><table id="advTable"></table></div></div></div>
+    </section>
   </main>
 </div>
 
 <script src="/js/ui.js"></script>
 <script>
-const PLACEMENTS = {
-  banner: 'شريط (Banner)', after_deal: 'بعد كل صفقة', native_card: 'كارت مدمج',
-  sidebar: 'جانبي', fullscreen: 'شاشة كاملة',
-};
-const PLATFORMS = {
-  web: 'ويب', react: 'React', unity: 'Unity', android: 'Android', flutter: 'Flutter',
-  reactnative: 'React Native', python: 'Python', php: 'PHP', other: 'أخرى',
-};
-const PAYSTATUS = {
-  unpaid: ['badge-danger', 'مش مدفوعة'],
-  claimed: ['badge-warn', 'بانتظار تأكيد الدفع'],
-  paid: ['badge-ok', 'مدفوعة'],
-  refunded: ['badge', 'مرتجعة'],
-};
-const CSTATUS = {
-  pending: ['badge-warn', 'بانتظار المراجعة'],
-  approved: ['badge-ok', 'شغالة'],
-  rejected: ['badge-danger', 'مرفوضة'],
-  paused: ['badge', 'موقوفة'],
-  ended: ['badge', 'خلصت'],
-};
-let campStatus = 'pending';
-let ALL_APPS = [];
+let META = { placements: [], platforms: [], genres: [], earning_modes: [], request_status: {} };
+let GAMES = [];
+let reqFilter = 'pending_review';
+let moneyFilter = 'all';
+
+const STATUS_MAP = { pending_review: 'badge-warn', approved: 'badge-ok', in_distribution: 'badge-brand', completed: 'badge', rejected: 'badge-danger' };
+function sBadge(s, label) { return `<span class="badge ${STATUS_MAP[s] || ''}">${DMP.esc(label || s)}</span>`; }
+function labelOf(list, k) { const x = (list || []).find((i) => i.key === k); return x ? x.label : (k || '—'); }
+function money(n) { return DMP.egp(n); }
 
 async function boot() {
   const user = await DMP.requireUser('admin');
   if (!user) return;
   document.getElementById('userName').textContent = user.name;
+  document.getElementById('userEmail').textContent = user.email;
   document.getElementById('avatar').textContent = DMP.initials(user.name);
-  DMP.tabify(document.getElementById('panes'));
-  wire();
-  await refreshAll();
+  META = await DMP.api('/api/meta');
+  buildFilters();
+  await Promise.all([loadOverview(), loadGames()]);
+  nav('ov');
 }
 
-function wire() {
-  document.querySelectorAll('[data-go]').forEach(a => {
-    a.onclick = (e) => {
-      e.preventDefault();
-      document.querySelectorAll('[data-go]').forEach(x => x.classList.toggle('active', x === a));
-      document.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== a.dataset.go));
-      const titles = {
-        overview: ['نظرة عامة', 'كل حاجة على الشبكة من مكان واحد.'],
-        campaigns: ['الحملات', 'راجع حملات المعلنين، اقبلها، ووزّعها على التطبيقات بأوزان.'],
-        payouts: ['المستحقات', 'نصيب كل تطبيق من كل حملة، وسجّل التحويلات.'],
-        publishers: ['أصحاب التطبيقات', 'الحسابات والتطبيقات والأرباح.'],
-        advertisers: ['المعلنون', 'الشركات والحملات والميزانيات.'],
-        apps: ['التطبيقات', 'كل التطبيقات المسجلة وحالتها.'],
-      };
-      document.getElementById('pageTitle').textContent = titles[a.dataset.go][0];
-      document.getElementById('pageSub').textContent = titles[a.dataset.go][1];
-      if (a.dataset.go === 'campaigns') loadCampaigns();
-      if (a.dataset.go === 'payouts') loadPayouts();
-      if (a.dataset.go === 'publishers') loadPublishers();
-      if (a.dataset.go === 'advertisers') loadAdvertisers();
-      if (a.dataset.go === 'apps') loadApps();
-    };
+function buildFilters() {
+  const st = META.request_status || {};
+  const keys = ['all'].concat(Object.keys(st));
+  document.getElementById('reqFilters').innerHTML = keys.map((k) => `
+    <button class="chip ${k === reqFilter ? 'active' : ''}" data-st="${k}">${k === 'all' ? 'الكل' : DMP.esc(st[k].label)}</button>`).join('');
+  document.getElementById('reqFilters').querySelectorAll('[data-st]').forEach((b) => {
+    b.addEventListener('click', () => { reqFilter = b.dataset.st; buildFilters(); loadRequests(); });
   });
-  document.querySelectorAll('[data-status]').forEach(c => {
-    c.onclick = () => {
-      campStatus = c.dataset.status;
-      document.querySelectorAll('[data-status]').forEach(x => x.classList.toggle('active', x === c));
-      loadCampaigns();
-    };
+  document.getElementById('moneyFilters').innerHTML = [['all', 'الكل'], ['due', 'مستحق'], ['paid', 'مدفوع']].map(([k, l]) => `
+    <button class="chip ${k === moneyFilter ? 'active' : ''}" data-m="${k}">${l}</button>`).join('');
+  document.getElementById('moneyFilters').querySelectorAll('[data-m]').forEach((b) => {
+    b.addEventListener('click', () => { moneyFilter = b.dataset.m; buildFilters(); loadMoney(); });
   });
-  document.getElementById('refreshBtn').onclick = refreshAll;
-  document.getElementById('recomputeBtn').onclick = async () => {
-    if (!confirm('هيعيد حساب كل المستحقات غير المحوّلة حسب النسب الحالية. تكمل؟')) return;
-    try {
-      await DMP.api('/api/admin/payouts/recompute', { body: {} });
-      DMP.toast('اتعاد حساب المستحقات ✓', 'ok');
-      await refreshAll(); loadPayouts();
-    } catch (e) { DMP.toast(e.message, 'err'); }
-  };
 }
 
-async function refreshAll() {
-  const ov = await DMP.api('/api/admin/overview');
-  const t = ov.totals;
-  document.getElementById('kPublishers').textContent = DMP.fmt(t.publishers);
-  document.getElementById('kAdvertisers').textContent = DMP.fmt(t.advertisers);
-  document.getElementById('kApps').textContent = DMP.fmt(t.apps);
-  document.getElementById('kPending').textContent = DMP.fmt(t.pending);
-  document.getElementById('kActive').textContent = DMP.fmt(t.active_campaigns);
-  document.getElementById('kPlatform').textContent = DMP.egp(t.platform_revenue);
-  document.getElementById('kPlatformPct').textContent = '(' + t.platform_share_percent + '%)';
-  const pp = document.getElementById('payPct'); if (pp) pp.textContent = t.platform_share_percent;
-  document.getElementById('kPayoutsSub').textContent = 'اتحول ' + DMP.egp(t.payouts_paid);
-  document.getElementById('kClaimed').textContent = t.payments_claimed
-    ? t.payments_claimed + ' دفع بانتظار التأكيد'
-    : 'مفيش مدفوعات معلّقة';
-  document.getElementById('kBudget').textContent = DMP.egp(t.budget_total);
-  document.getElementById('kPayouts').textContent = DMP.egp(t.payouts_pending);
-  document.getElementById('pendBadge').textContent = DMP.fmt(t.pending);
-  document.getElementById('chart').innerHTML = ov.series.length
-    ? DMP.bars(ov.series)
-    : '<p class="small muted">مفيش بيانات لسه.</p>';
-  document.getElementById('topApps').innerHTML = ov.topApps.length
-    ? `<table><thead><tr><th>التطبيق</th><th>المنصة</th><th>صاحب التطبيق</th><th>ظهور</th><th>نقرات</th><th>مستحق</th></tr></thead><tbody>
-        ${ov.topApps.map(a => `<tr><td><b>${DMP.esc(a.name)}</b></td><td class="small">${DMP.esc(PLATFORMS[a.platform] || a.platform)}</td><td class="small muted">${DMP.esc(a.email)}</td><td>${DMP.fmt(a.impressions)}</td><td>${DMP.fmt(a.clicks)}</td><td class="small">${DMP.egp(a.earn)}</td></tr>`).join('')}
-      </tbody></table>`
-    : '<div class="empty"><p>مفيش تطبيقات لسه.</p></div>';
-  if (!document.querySelector('[data-pane="campaigns"]').classList.contains('hidden')) loadCampaigns();
+function nav(key) {
+  const map = { ov: 'secOv', req: 'secReq', games: 'secGames', money: 'secMoney', people: 'secPeople' };
+  const titles = { ov: ['نظرة عامة', 'كل حاجة في المنصة من مكان واحد.'], req: ['طلبات الإعلان', 'راجع، عدّل، اقبل، ووزّع على الألعاب.'], games: ['الألعاب', 'فعّل أو أوقف الألعاب المسجلة.'], money: ['سجل الأرباح', 'المستحق والمدفوع لكل لعبة.'], people: ['العملاء', 'أصحاب الألعاب والمعلنون.'] };
+  Object.entries(map).forEach(([k, secId]) => document.getElementById(secId).classList.toggle('hidden', k !== key));
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === key));
+  document.getElementById('pageTitle').textContent = titles[key][0];
+  document.getElementById('pageSub').textContent = titles[key][1];
+  if (key === 'req') loadRequests();
+  if (key === 'games') loadGames();
+  if (key === 'money') loadMoney();
+  if (key === 'people') loadPeople();
+  if (key === 'ov') loadOverview();
+}
+document.querySelectorAll('[data-nav]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); nav(a.dataset.nav); }));
+
+/* ---------------- نظرة عامة ---------------- */
+async function loadOverview() {
+  const d = await DMP.api('/api/admin/overview');
+  const t = d.totals;
+  document.getElementById('ovStats').innerHTML = [
+    ['طلبات قيد المراجعة', DMP.fmt(t.pending), 'badge-warn'],
+    ['قيد التوزيع', DMP.fmt(t.in_distribution), 'badge-brand'],
+    ['مكتملة', DMP.fmt(t.completed), ''],
+    ['ألعاب بانتظار التفعيل', DMP.fmt(t.games_pending), 'badge-warn'],
+    ['إجمالي الميزانيات', money(t.budget_total), ''],
+    ['أرباح المنصة', money(t.platform_revenue), 'badge-ok'],
+    ['مستحق للألعاب', money(t.earnings_due), ''],
+    ['مدفوع للألعاب', money(t.earnings_paid), 'badge-ok'],
+  ].map(([l, v, b]) => `<div class="card stat"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join('');
+  document.getElementById('ovChart').innerHTML = d.series.length ? DMP.bars(d.series) : '<p class="small muted">مفيش ترافيك.</p>';
+  document.getElementById('ovTop').innerHTML = '<thead><tr><th>اللعبة</th><th>المنصة</th><th>ظهور</th><th>نقرات</th><th>أرباح</th></tr></thead><tbody>' +
+    d.topApps.map((g) => `<tr><td><b>${DMP.esc(g.name)}</b><div class="tiny muted">${DMP.esc(g.email)}</div></td>
+      <td class="tiny">${DMP.esc(labelOf(META.platforms, g.platform))}</td><td>${DMP.fmt(g.impressions)}</td>
+      <td>${DMP.fmt(g.clicks)}</td><td>${money(g.earn)}</td></tr>`).join('') + '</tbody>';
 }
 
-async function loadCampaigns() {
-  const q = campStatus === 'awaiting_payment' ? 'all' : campStatus;
-  const d = await DMP.api('/api/admin/campaigns?status=' + q);
-  if (campStatus === 'awaiting_payment') {
-    d.campaigns = d.campaigns.filter((c) => c.payment_status === 'claimed');
-  }
-  const el = document.getElementById('campTable');
-  if (!d.campaigns.length) {
-    el.innerHTML = '<div class="empty"><div class="big">✓</div><h4>مفيش حملات هنا</h4><p>كل الحملات في الحالة دي اتعالجت.</p></div>';
-    return;
-  }
-  el.innerHTML = `<table>
-    <thead><tr><th>الحملة</th><th>المعلن</th><th>الموضع</th><th>الميزانية</th><th>الحالة</th><th>الدفع</th><th>توزيع</th><th>ظهور</th><th></th></tr></thead>
-    <tbody>${d.campaigns.map(c => `<tr>
-      <td><div class="row" style="gap:10px">
-        ${c.image_url ? `<img src="${DMP.esc(c.image_url)}" style="width:40px;height:40px;border-radius:8px;object-fit:cover" onerror="this.style.visibility='hidden'">` : '<div style="width:40px;height:40px;border-radius:8px;background:linear-gradient(135deg,#5b4bff,#00b894)"></div>'}
-        <div><b>${DMP.esc(c.title)}</b><div class="tiny muted">${DMP.esc(c.brand || '')}</div></div>
-      </div></td>
-      <td class="small">${DMP.esc(c.advertiser_company || c.advertiser_name)}<div class="tiny muted">${DMP.esc(c.advertiser_email)}</div></td>
-      <td><span class="badge badge-brand">${DMP.esc(PLACEMENTS[c.placement] || c.placement)}</span></td>
-      <td class="small"><b>${DMP.egp(c.budget)}</b></td>
-      <td><span class="badge ${(CSTATUS[c.status] || ['badge','—'])[0]}">${(CSTATUS[c.status] || ['badge','—'])[1]}</span></td>
-      <td><span class="badge ${(PAYSTATUS[c.payment_status] || ['badge','—'])[0]}">${(PAYSTATUS[c.payment_status] || ['badge','—'])[1]}</span>
-        ${c.payment_ref ? `<div class="tiny muted">مرجع: ${DMP.esc(c.payment_ref)}</div>` : ''}</td>
-      <td class="small">${c.apps_count} تطبيق</td>
-      <td class="small">${DMP.fmt(c.impressions)}</td>
-      <td><div class="td-actions">
-        ${c.payment_status === 'claimed' ? `<button class="btn btn-sm" style="background:var(--mint)" onclick="openPaymentReview('${c.id}')">تأكيد الدفع</button>` : ''}
-        <button class="btn btn-sm" onclick="openDistribute('${c.id}')">${c.apps_count ? 'تعديل التوزيع' : 'مراجعة وتوزيع'}</button>
-        ${c.status === 'approved' ? `<button class="btn btn-ghost btn-sm" onclick="setStatus('${c.id}','paused')">إيقاف</button>` : ''}
-        ${c.status === 'paused' ? `<button class="btn btn-ghost btn-sm" onclick="setStatus('${c.id}','approved')">تشغيل</button>` : ''}
-        ${c.status === 'pending' ? `<button class="btn btn-danger btn-sm" onclick="openReject('${c.id}')">رفض</button>` : ''}
-      </div></td>
-    </tr>`).join('')}</tbody></table>`;
+/* ---------------- طلبات الإعلان ---------------- */
+async function loadRequests() {
+  const d = await DMP.api('/api/admin/requests?status=' + encodeURIComponent(reqFilter));
+  const rows = d.requests || d.ad_requests || [];
+  const t = document.getElementById('reqTable');
+  if (!rows.length) { t.innerHTML = '<tbody><tr><td class="muted">مفيش طلبات في الحالة دي.</td></tr></tbody>'; return; }
+  t.innerHTML = '<thead><tr><th>الطلب</th><th>المعلن</th><th>الميزانية</th><th>الدفع</th><th>ألعاب</th><th>ظهور / نقرات</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+    rows.map((r) => `<tr>
+      <td><b>${DMP.esc(r.title)}</b><div class="tiny muted">${DMP.esc(labelOf(META.placements, r.placement))}${r.duration_days ? ' · ' + r.duration_days + ' يوم' : ''}</div></td>
+      <td class="tiny">${DMP.esc(r.advertiser_company || r.advertiser_name || '')}</td>
+      <td><b>${money(r.budget)}</b></td>
+      <td>${r.payment_status === 'paid' ? '<span class="badge badge-ok">مدفوع</span>' : r.payment_status === 'claimed' ? '<span class="badge badge-warn">بانتظار التأكيد</span>' : '<span class="badge badge-danger">مش مدفوع</span>'}</td>
+      <td>${DMP.fmt(r.apps_count || 0)}</td>
+      <td class="tiny">${DMP.fmt(r.impressions)} / ${DMP.fmt(r.clicks)}</td>
+      <td>${sBadge(r.status, r.status_label)}</td>
+      <td><button class="btn btn-sm" onclick="openReq('${r.id}')">إدارة</button></td>
+    </tr>`).join('') + '</tbody>';
 }
 
-async function setStatus(id, status) {
-  try {
-    await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/status`, { body: { status } });
-    DMP.toast('اتحدث', 'ok');
-    await refreshAll(); loadCampaigns();
-  } catch (e) { DMP.toast(e.message, 'err'); }
-}
-
-async function openPaymentReview(id) {
-  const cd = await DMP.api('/api/admin/campaigns/' + encodeURIComponent(id));
-  const c = cd.campaign;
-  const m = DMP.modal({
-    body: `
-      <div class="modal-head"><h3>تأكيد دفع الحملة</h3><button class="close-x" data-close>✕</button></div>
-      <div class="modal-body">
-        <div class="card card-pad" style="background:var(--surface-2);padding:14px 16px;margin-bottom:16px">
-          <b>${DMP.esc(c.title)}</b>
-          <div class="tiny muted">${DMP.esc(c.advertiser_company || c.advertiser_name)} · ${DMP.egp(c.budget)}</div>
-          <div class="tiny muted" style="margin-top:6px">رقم الحملة: <b class="mono">${DMP.esc(c.code)}</b> · المعلن بلّغ إنه بعت على واتساب</div>
-          <div class="tiny muted" style="margin-top:4px">تواصل: ${DMP.esc(c.contact_name || '')} · <span class="mono">${DMP.esc(c.contact_phone || '')}</span> · ${DMP.esc(c.contact_email || '')}</div>
-          <a class="small" href="${DMP.esc(c.whatsapp)}" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px">افتح محادثة واتساب الحملة</a>
-          ${c.payment_note ? `<div class="tiny muted" style="margin-top:6px">ملاحظة المعلن: ${DMP.esc(c.payment_note)}</div>` : ''}
-        </div>
-        <div class="field">
-          <label for="payNote">ملاحظة <span class="muted tiny">(اختياري)</span></label>
-          <input class="input" id="payNote" placeholder="مثال: اتأكد استلام المبلغ.">
-        </div>
-        <p class="tiny muted">بعد التأكيد تقدر توزّع الحملة وتشغّلها. قبل كده الإعلان مش بيظهر في أي تطبيق.</p>
-      </div>
-      <div class="modal-foot">
-        <button class="btn" id="payConfirm">تأكيد استلام المبلغ</button>
-        <button class="btn btn-danger" id="payReject">رفض التحويل</button>
-        <button class="btn btn-ghost" data-close>إلغاء</button>
-      </div>`,
-  });
-
-  const act = async (action) => {
-    try {
-      await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/payment`, {
-        body: { action, note: m.querySelector('#payNote').value },
-      });
-      m.remove();
-      DMP.toast(action === 'confirm' ? 'الدفع اتأكد ✓' : 'التحويل اترفض', 'ok');
-      await refreshAll(); loadCampaigns();
-    } catch (e) { DMP.toast(e.message, 'err'); }
-  };
-  m.querySelector('#payConfirm').onclick = () => act('confirm');
-  m.querySelector('#payReject').onclick = () => act('reject');
-}
-
-async function openDistribute(id) {
-  const [cd, appsRes] = await Promise.all([
-    DMP.api('/api/admin/campaigns/' + encodeURIComponent(id)),
-    DMP.api('/api/admin/apps'),
-  ]);
-  const c = cd.campaign;
-  const apps = appsRes.apps;
-  const current = new Map(c.distribution.map(d => [d.app_id, d.weight]));
-
-  const rows = apps.map(a => `
-    <tr data-app="${a.id}">
-      <td><input type="checkbox" class="dist-check" ${current.has(a.id) ? 'checked' : ''}></td>
-      <td><b>${DMP.esc(a.name)}</b><div class="tiny muted">${DMP.esc(PLATFORMS[a.platform] || a.platform)} · ${DMP.esc(a.publisher_email)}</div></td>
-      <td class="small">${DMP.fmt(a.impressions)}</td>
-      <td style="width:110px"><input class="input dist-weight" type="number" min="1" max="1000" value="${current.get(a.id) || 10}" style="height:36px;padding:4px 10px" dir="ltr"></td>
-      <td class="small dist-share" style="font-weight:700">—</td>
-      <td class="small dist-earn">—</td>
-    </tr>`).join('');
-
-  const m = DMP.modal({
+async function openReq(id) {
+  const d = await DMP.api('/api/admin/requests/' + id);
+  const r = d.request || d.campaign;
+  const dist = r.distribution || [];
+  const gamesOptions = GAMES.filter((g) => g.status === 'active');
+  const back = DMP.modal({
     size: 'lg',
-    body: `
-      <div class="modal-head"><h3>توزيع الحملة على التطبيقات</h3><button class="close-x" data-close>✕</button></div>
-      <div class="modal-body">
-        <div class="card card-pad" style="background:var(--surface-2);padding:14px 16px;margin-bottom:16px">
-          <div class="row" style="gap:12px;align-items:flex-start">
-            ${c.image_url ? `<img src="${DMP.esc(c.image_url)}" style="width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none">` : '<div style="width:56px;height:56px;border-radius:10px;background:linear-gradient(135deg,#5b4bff,#00b894);flex:none"></div>'}
-            <div style="min-width:0">
-              <b>${DMP.esc(c.title)}</b>
-              <div class="tiny muted">${DMP.esc(c.advertiser_company || c.advertiser_name)} · ${DMP.esc(PLACEMENTS[c.placement] || c.placement)} · <b>${DMP.egp(c.budget)}</b></div>
-              <div class="tiny muted">${DMP.esc(c.body || '')}</div>
-              <div class="tiny muted">تواصل: ${DMP.esc(c.contact_name || '')} · ${DMP.esc(c.contact_phone || '')} · ${DMP.esc(c.contact_email || '')}</div>
-            </div>
-          </div>
-        </div>
-
-        ${c.payment_status !== 'paid' ? `<div class="card card-pad" style="background:var(--danger-soft);border-color:#f3c9c9;padding:12px 14px;margin-bottom:14px">
-          <b style="color:var(--danger)">الحملة مش مدفوعة.</b>
-          <span class="small">لازم تأكيد الدفع الأول قبل ما تشتغل. تقدر تجهّز التوزيع وتشغّلها بعد التأكيد.</span>
-        </div>` : ''}
-        <div class="row-between" style="margin-bottom:8px">
-          <div class="tiny muted" style="font-weight:700">اختار التطبيقات وحدد وزن كل تطبيق (نصيب الظهور)</div>
-          <button class="btn btn-ghost btn-sm" id="selectAll">تحديد الكل</button>
-        </div>
-        <div class="table-wrap" style="max-height:300px;overflow-y:auto">
-          <table><thead><tr><th></th><th>التطبيق</th><th>ظهوره</th><th>الوزن</th><th>النصيب</th><th>هياخد</th></tr></thead>
-            <tbody id="distBody">${rows}</tbody></table>
-        </div>
-
-        <div class="field" style="margin-top:16px">
-          <label for="dNote">ملاحظة للمعلن <span class="muted tiny">(اختياري)</span></label>
-          <input class="input" id="dNote" value="${DMP.esc(c.admin_note || '')}" placeholder="مثال: اتوزعت على 3 ألعاب، هنقيس أسبوع.">
-        </div>
-        <div class="card card-pad" style="background:var(--brand-soft);border:0;padding:12px 14px;margin-top:6px">
-          <div class="row-between small">
-            <span>مبلغ الحملة: <b>${DMP.egp(c.budget)}</b></span>
-            <span>نصيب المنصة (${c.platform_share_percent}%): <b>${DMP.egp(c.platform_cut)}</b></span>
-            <span>اللي بيتوزع على التطبيقات: <b>${DMP.egp(c.apps_pool)}</b></span>
-          </div>
-        </div>
-        <p class="tiny muted" style="margin-top:8px">النصيب % بيتحسب تلقائيًا من الأوزان، والمبلغ المتاح للتطبيقات بيتوزع عليهم بنفس النسب.</p>
+    body: `<div class="modal-head"><h3>${DMP.esc(r.title)}</h3><button class="close-x" data-close>✕</button></div>
+    <div class="modal-body">
+      <div class="row row-between" style="margin-bottom:10px">
+        <div class="row" style="gap:8px">${sBadge(r.status, r.status_label)}
+          ${r.payment_status === 'paid' ? '<span class="badge badge-ok">مدفوع</span>' : '<span class="badge badge-warn">الدفع: ' + DMP.esc(r.payment_status_label || r.payment_status) + '</span>'}</div>
+        <span class="tiny muted">كود: ${DMP.esc(r.code || '')} · المعلن: ${DMP.esc(r.advertiser_name || '')}</span>
       </div>
-      <div class="modal-foot">
-        <button class="btn" id="distSave">حفظ التوزيع وتشغيل الحملة</button>
-        <button class="btn btn-ghost" data-close>إلغاء</button>
-      </div>`,
+
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:16px">
+        <button class="btn btn-sm" data-act="approve">قبول الطلب</button>
+        <button class="btn btn-sm btn-ghost" data-act="pay">تأكيد الدفع</button>
+        <button class="btn btn-sm btn-ghost" data-act="dist">تعليم: قيد التوزيع</button>
+        <button class="btn btn-sm btn-ghost" data-act="done">تعليم: مكتمل</button>
+        <button class="btn btn-sm btn-danger" data-act="reject">رفض</button>
+      </div>
+
+      <h4 style="margin:0 0 10px">بيانات الطلب (تقدر تعدّلها)</h4>
+      <div class="row" style="gap:12px;flex-wrap:wrap">
+        <div class="field" style="flex:1;min-width:220px"><label>العنوان</label><input class="input" id="fTitle" value="${DMP.esc(r.title)}"></div>
+        <div class="field" style="flex:1;min-width:160px"><label>العلامة</label><input class="input" id="fBrand" value="${DMP.esc(r.brand || '')}"></div>
+      </div>
+      <div class="field"><label>الوصف</label><textarea class="textarea" id="fBody">${DMP.esc(r.body || '')}</textarea></div>
+      <div class="row" style="gap:12px;flex-wrap:wrap">
+        <div class="field" style="flex:1;min-width:200px"><label>صورة الإعلان</label>
+          <input class="input" id="fImage" value="${DMP.esc(r.image_url || '')}" placeholder="لينك أو ارفع صورة">
+          <input type="file" id="fFile" accept="image/*" style="margin-top:8px;font-size:12px">
+        </div>
+        <div class="field" style="flex:1;min-width:200px"><label>لينك الوجهة</label><input class="input" id="fClick" value="${DMP.esc(r.click_url || '')}"></div>
+      </div>
+      <div class="row" style="gap:12px;flex-wrap:wrap">
+        <div class="field" style="flex:1;min-width:130px"><label>نص الزر</label><input class="input" id="fCta" value="${DMP.esc(r.cta || '')}"></div>
+        <div class="field" style="flex:1;min-width:150px"><label>الموضع</label><select class="select" id="fPlacement">
+          ${META.placements.map((p) => `<option value="${p.key}" ${p.key === r.placement ? 'selected' : ''}>${DMP.esc(p.label)}</option>`).join('')}</select></div>
+        <div class="field" style="flex:1;min-width:120px"><label>الميزانية</label><input class="input" id="fBudget" type="number" value="${r.budget}"></div>
+        <div class="field" style="flex:1;min-width:110px"><label>المدة (يوم)</label><input class="input" id="fDuration" type="number" value="${r.duration_days || ''}"></div>
+      </div>
+      <div class="field"><label>ملاحظة الإدارة (بتظهر للمعلن)</label><input class="input" id="fNote" value="${DMP.esc(r.admin_note || '')}"></div>
+      <button class="btn btn-sm" id="fSave">حفظ التعديلات</button>
+
+      <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
+
+      <h4 style="margin:0 0 10px">التوزيع الحالي (${dist.length})</h4>
+      <div class="table-wrap"><table id="distTable">
+        ${dist.length ? '<thead><tr><th>اللعبة</th><th>الوزن</th><th>قاعدة الأرباح</th><th>ظهور</th><th>نقرات</th><th>أرباح</th><th></th></tr></thead><tbody>' +
+          dist.map((x) => `<tr data-game="${x.game_id}">
+            <td><b>${DMP.esc(x.game_name)}</b><div class="tiny muted">${DMP.esc(labelOf(META.platforms, x.platform))}</div></td>
+            <td><input class="input" style="width:70px;height:34px" type="number" min="1" value="${x.weight}" data-f="weight"></td>
+            <td>
+              <select class="select" style="height:34px;min-width:150px" data-f="mode">
+                ${META.earning_modes.map((m) => `<option value="${m.key}" ${m.key === x.earning_mode ? 'selected' : ''}>${DMP.esc(m.label)}</option>`).join('')}
+              </select>
+              <input class="input" style="width:90px;height:34px;margin-top:4px" type="number" step="0.01" value="${x.earning_mode === 'percent' ? x.share_percent : x.earning_rate}" data-f="rate">
+            </td>
+            <td>${DMP.fmt(x.impressions)}</td><td>${DMP.fmt(x.clicks)}</td><td><b>${money(x.earn)}</b></td>
+            <td class="row" style="gap:4px">
+              <button class="btn btn-sm btn-ghost" data-save="${x.game_id}">حفظ</button>
+              <button class="btn btn-sm btn-danger" data-del="${x.game_id}">حذف</button>
+            </td></tr>`).join('') + '</tbody>'
+        : '<tbody><tr><td class="muted">لسه متوزّعش على ألعاب.</td></tr></tbody>'}
+      </table></div>
+
+      <h4 style="margin:18px 0 10px">توزيع على ألعاب (إضافي — تقدر تضيف لعبة دلوقتي والتانية بعدين)</h4>
+      <div class="table-wrap"><table>
+        <thead><tr><th></th><th>اللعبة</th><th>الوزن</th><th>قاعدة الأرباح</th><th>القيمة</th></tr></thead>
+        <tbody>${gamesOptions.map((g) => `<tr data-add="${g.id}">
+          <td><input type="checkbox" data-f="pick"></td>
+          <td><b>${DMP.esc(g.name)}</b><div class="tiny muted">${DMP.esc(labelOf(META.platforms, g.platform))}</div></td>
+          <td><input class="input" style="width:70px;height:34px" type="number" min="1" value="10" data-f="weight"></td>
+          <td><select class="select" style="height:34px;min-width:150px" data-f="mode">
+            ${META.earning_modes.map((m) => `<option value="${m.key}">${DMP.esc(m.label)}</option>`).join('')}</select></td>
+          <td><input class="input" style="width:90px;height:34px" type="number" step="0.01" value="0" data-f="rate"></td>
+        </tr>`).join('') || '<tr><td class="muted">مفيش ألعاب مفعّلة. فعّل لعبة من تبويب الألعاب الأول.</td></tr>'}</tbody>
+      </table></div>
+      <button class="btn" id="distGo" style="margin-top:12px">توزيع المختار</button>
+      <div class="tiny muted" style="margin-top:6px">مجموع النسب في وضع «نسبة من مبلغ الطلب» لازم يفضل 100% أو أقل. المبلغ المتاح للألعاب: ${money(r.games_pool)}.</div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" data-close>إغلاق</button></div>`,
   });
 
-  const body = m.querySelector('#distBody');
-  const budget = Number(c.apps_pool || 0); // المبلغ المتاح للتطبيقات بعد نصيب المنصة
+  const val = (sel) => back.querySelector(sel).value.trim();
 
-  function recompute() {
-    const rowsArr = [...body.querySelectorAll('tr')];
-    const picked = rowsArr.filter(r => r.querySelector('.dist-check').checked);
-    const total = picked.reduce((s, r) => s + Math.max(1, Number(r.querySelector('.dist-weight').value) || 1), 0);
-    rowsArr.forEach(r => {
-      const on = r.querySelector('.dist-check').checked;
-      const w = Math.max(1, Number(r.querySelector('.dist-weight').value) || 1);
-      const shareEl = r.querySelector('.dist-share');
-      const earnEl = r.querySelector('.dist-earn');
-      if (!on || !total) {
-        shareEl.textContent = '—'; earnEl.textContent = '—';
-        r.style.opacity = '0.55';
-        return;
-      }
-      r.style.opacity = '1';
-      const share = (w / total) * 100;
-      shareEl.textContent = share.toFixed(1) + '%';
-      earnEl.textContent = DMP.egp(budget * share / 100);
-    });
-  }
-  body.addEventListener('input', recompute);
-  body.addEventListener('change', recompute);
-  m.querySelector('#selectAll').onclick = () => {
-    const boxes = [...body.querySelectorAll('.dist-check')];
-    const allOn = boxes.every(b => b.checked);
-    boxes.forEach(b => (b.checked = !allOn));
-    recompute();
-  };
-  recompute();
+  back.querySelector('#fFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const up = await DMP.api('/api/upload', { body: { name: f.name, data: String(reader.result).split(',')[1] } });
+        back.querySelector('#fImage').value = up.url;
+        DMP.toast('الصورة اترفعت — اضغط حفظ', 'ok');
+      } catch (e) { DMP.toast(e.message, 'danger'); }
+    };
+    reader.readAsDataURL(f);
+  });
 
-  m.querySelector('#distSave').onclick = async (e) => {
-    const btn = e.currentTarget;
-    const items = [...body.querySelectorAll('tr')]
-      .filter(r => r.querySelector('.dist-check').checked)
-      .map(r => ({ app_id: r.dataset.app, weight: Math.max(1, Number(r.querySelector('.dist-weight').value) || 1) }));
-    if (!items.length) return DMP.toast('اختار تطبيق واحد على الأقل', 'err');
-    btn.disabled = true;
-    btn.textContent = 'بنحفظ...';
+  back.querySelector('#fSave').addEventListener('click', async () => {
     try {
-      await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/distribute`, {
-        body: { items, admin_note: m.querySelector('#dNote').value },
+      await DMP.api('/api/admin/requests/' + id, {
+        method: 'PATCH',
+        body: {
+          title: val('#fTitle'), brand: val('#fBrand'), body: val('#fBody'), image_url: val('#fImage'),
+          click_url: val('#fClick'), cta: val('#fCta'), placement: back.querySelector('#fPlacement').value,
+          budget: Number(val('#fBudget')), duration_days: val('#fDuration') || null, admin_note: val('#fNote'),
+        },
       });
-      await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/approve`, { body: {} });
-      m.remove();
-      DMP.toast('الحملة اتوزعت وشغالة ✓', 'ok');
-      await refreshAll(); loadCampaigns();
-    } catch (err) {
-      DMP.toast(err.message, 'err');
-      btn.disabled = false;
-      btn.textContent = 'حفظ التوزيع وتشغيل الحملة';
-    }
-  };
-}
-
-function openReject(id) {
-  const m = DMP.modal({
-    body: `
-      <div class="modal-head"><h3>رفض الحملة</h3><button class="close-x" data-close>✕</button></div>
-      <form id="rejForm">
-        <div class="modal-body">
-          <div class="field">
-            <label for="rNote">سبب الرفض (المعلن هيشوفه)</label>
-            <textarea class="textarea" id="rNote" placeholder="مثال: المحتوى مخالف لسياسة الإعلانات."></textarea>
-          </div>
-        </div>
-        <div class="modal-foot">
-          <button class="btn btn-danger" type="submit">رفض الحملة</button>
-          <button class="btn btn-ghost" type="button" data-close>إلغاء</button>
-        </div>
-      </form>`,
+      DMP.toast('اتحفظ', 'ok');
+      back.remove(); loadRequests();
+    } catch (e) { DMP.toast(e.message, 'danger'); }
   });
-  m.querySelector('#rejForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
+
+  back.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
+    const act = b.dataset.act;
     try {
-      await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/reject`, { body: { admin_note: m.querySelector('#rNote').value } });
-      m.remove();
-      DMP.toast('الحملة اترفضت', 'ok');
-      await refreshAll(); loadCampaigns();
-    } catch (err) { DMP.toast(err.message, 'err'); }
+      if (act === 'approve') await DMP.api('/api/admin/requests/' + id + '/approve', { body: { admin_note: val('#fNote') } });
+      if (act === 'pay') await DMP.api('/api/admin/requests/' + id + '/payment', { body: { action: 'confirm' } });
+      if (act === 'dist') await DMP.api('/api/admin/requests/' + id + '/status', { body: { status: 'in_distribution' } });
+      if (act === 'done') await DMP.api('/api/admin/requests/' + id + '/status', { body: { status: 'completed' } });
+      if (act === 'reject') {
+        const reason = prompt('سبب الرفض (هيوصل للمعلن):');
+        if (reason === null) return;
+        await DMP.api('/api/admin/requests/' + id + '/reject', { body: { admin_note: reason } });
+      }
+      DMP.toast('تم', 'ok');
+      back.remove(); loadRequests();
+    } catch (e) { DMP.toast(e.message, 'danger'); }
+  }));
+
+  back.querySelectorAll('[data-save]').forEach((b) => b.addEventListener('click', async () => {
+    const gameId = b.dataset.save;
+    const tr = back.querySelector(`tr[data-game="${gameId}"]`);
+    const mode = tr.querySelector('[data-f="mode"]').value;
+    const rate = Number(tr.querySelector('[data-f="rate"]').value);
+    try {
+      await DMP.api('/api/admin/requests/' + id + '/placements/' + gameId, {
+        method: 'PATCH',
+        body: { weight: Number(tr.querySelector('[data-f="weight"]').value), earning_mode: mode, earning_rate: rate },
+      });
+      DMP.toast('اتحدّث التوزيع', 'ok');
+      back.remove(); openReq(id);
+    } catch (e) { DMP.toast(e.message, 'danger'); }
+  }));
+
+  back.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('حذف اللعبة من توزيع الطلب؟')) return;
+    try {
+      await DMP.api('/api/admin/requests/' + id + '/placements/' + b.dataset.del, { method: 'DELETE' });
+      DMP.toast('اتحذف', 'ok');
+      back.remove(); openReq(id);
+    } catch (e) { DMP.toast(e.message, 'danger'); }
+  }));
+
+  back.querySelector('#distGo').addEventListener('click', async () => {
+    const items = [];
+    back.querySelectorAll('[data-add]').forEach((tr) => {
+      const pick = tr.querySelector('[data-f="pick"]');
+      if (!pick || !pick.checked) return;
+      items.push({
+        game_id: tr.dataset.add,
+        weight: Number(tr.querySelector('[data-f="weight"]').value) || 10,
+        earning_mode: tr.querySelector('[data-f="mode"]').value,
+        earning_rate: Number(tr.querySelector('[data-f="rate"]').value) || 0,
+      });
+    });
+    if (!items.length) return DMP.toast('اختار لعبة واحدة على الأقل', 'danger');
+    try {
+      await DMP.api('/api/admin/requests/' + id + '/distribute', { body: { items } });
+      DMP.toast('اتوزّع', 'ok');
+      back.remove(); openReq(id);
+    } catch (e) { DMP.toast(e.message, 'danger'); }
   });
 }
 
-async function loadPayouts() {
-  const d = await DMP.api('/api/admin/payouts');
-  const el = document.getElementById('payoutsTable');
-  if (!d.payouts.length) { el.innerHTML = '<div class="empty"><h4>مفيش مستحقات</h4><p>المستحقات بتتولد تلقائيًا لما توزّع حملة على تطبيقات.</p></div>'; return; }
-  el.innerHTML = `<table><thead><tr><th>التطبيق</th><th>صاحب التطبيق</th><th>الحملة</th><th>المبلغ</th><th>ظهور</th><th>نقرات</th><th>الحالة</th><th></th></tr></thead><tbody>
-    ${d.payouts.map(p => `<tr>
-      <td><b>${DMP.esc(p.app_name)}</b></td>
-      <td class="small">${DMP.esc(p.publisher_name)}<div class="tiny muted">${DMP.esc(p.publisher_email)}</div></td>
-      <td class="small">${DMP.esc(p.campaign_title)}</td>
-      <td><b>${DMP.egp(p.amount)}</b></td>
-      <td class="small">${DMP.fmt(p.impressions)}</td>
-      <td class="small">${DMP.fmt(p.clicks)}</td>
-      <td>${p.status === 'paid' ? '<span class="badge badge-ok">اتحولت</span>' : '<span class="badge badge-warn">مستحقة</span>'}</td>
-      <td><div class="td-actions">${p.status !== 'paid' ? `<button class="btn btn-ghost btn-sm" onclick="payOut('${p.id}')">تسجيل التحويل</button>` : ''}</div></td>
-    </tr>`).join('')}</tbody></table>`;
+/* ---------------- الألعاب ---------------- */
+async function loadGames() {
+  const d = await DMP.api('/api/admin/games');
+  GAMES = d.games || [];
+  document.getElementById('gamesTable').innerHTML = '<thead><tr><th>اللعبة</th><th>صاحبها</th><th>النوع</th><th>المنصة</th><th>الحالة</th><th>ظهور</th><th>أرباح</th><th></th></tr></thead><tbody>' +
+    GAMES.map((g) => `<tr>
+      <td><b>${DMP.esc(g.name)}</b><div class="tiny muted mono">${DMP.esc(g.game_uid || '')}</div></td>
+      <td class="tiny">${DMP.esc(g.publisher_name)}<div class="muted">${DMP.esc(g.publisher_email)}</div></td>
+      <td class="tiny">${DMP.esc(labelOf(META.genres, g.genre))}</td>
+      <td class="tiny">${DMP.esc(labelOf(META.platforms, g.platform))}</td>
+      <td>${g.status === 'active' ? '<span class="badge badge-ok">مفعّلة</span>' : g.status === 'pending_review' ? '<span class="badge badge-warn">بانتظار المراجعة</span>' : '<span class="badge">موقوفة</span>'}</td>
+      <td>${DMP.fmt(g.impressions)}</td><td>${money(g.earn)}</td>
+      <td class="row" style="gap:4px">
+        ${g.status !== 'active' ? `<button class="btn btn-sm" onclick="setGame('${g.id}','active')">تفعيل</button>` : ''}
+        ${g.status !== 'disabled' ? `<button class="btn btn-sm btn-ghost" onclick="setGame('${g.id}','disabled')">إيقاف</button>` : ''}
+      </td></tr>`).join('') + '</tbody>';
 }
 
-async function payOut(id) {
+async function setGame(id, status) {
   try {
-    await DMP.api(`/api/admin/payouts/${encodeURIComponent(id)}/pay`, { body: {} });
-    DMP.toast('اتسجل التحويل ✓', 'ok');
-    await refreshAll(); loadPayouts();
-  } catch (e) { DMP.toast(e.message, 'err'); }
+    await DMP.api('/api/admin/games/' + id + '/status', { body: { status } });
+    DMP.toast('اتحدّثت حالة اللعبة', 'ok');
+    loadGames();
+  } catch (e) { DMP.toast(e.message, 'danger'); }
 }
 
-async function loadPublishers() {
-  const d = await DMP.api('/api/admin/publishers');
-  const el = document.getElementById('publishersTable');
-  if (!d.publishers.length) { el.innerHTML = '<div class="empty"><p>مفيش أصحاب تطبيقات لسه.</p></div>'; return; }
-  el.innerHTML = `<table><thead><tr><th>الاسم</th><th>الإيميل</th><th>تطبيقات</th><th>ظهور</th><th>نقرات</th><th>إجمالي المستحق</th><th>لسه مستلم</th><th>التسجيل</th></tr></thead><tbody>
-    ${d.publishers.map(p => `<tr>
-      <td><div class="row" style="gap:10px"><div class="avatar">${DMP.esc(DMP.initials(p.name))}</div><b>${DMP.esc(p.name)}</b></div></td>
-      <td class="small muted">${DMP.esc(p.email)}</td>
-      <td class="small">${DMP.fmt(p.apps)}</td>
-      <td class="small">${DMP.fmt(p.impressions)}</td>
-      <td class="small">${DMP.fmt(p.clicks)}</td>
-      <td class="small"><b>${DMP.egp(p.earn)}</b></td>
-      <td class="small">${DMP.egp(p.pending)}</td>
-      <td class="tiny muted">${new Date(p.created_at).toLocaleDateString('ar-EG')}</td>
-    </tr>`).join('')}</tbody></table>`;
+/* ---------------- الأرباح ---------------- */
+async function loadMoney() {
+  const d = await DMP.api('/api/admin/earnings?status=' + encodeURIComponent(moneyFilter));
+  const rows = d.earnings || d.payouts || [];
+  document.getElementById('moneyTable').innerHTML = rows.length
+    ? '<thead><tr><th>اللعبة</th><th>الطلب</th><th>ظهور</th><th>نقرات</th><th>المبلغ</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+      rows.map((r) => `<tr>
+        <td><b>${DMP.esc(r.game_name)}</b><div class="tiny muted">${DMP.esc(r.publisher_name || '')}</div></td>
+        <td class="tiny">${DMP.esc(r.request_title)}</td>
+        <td>${DMP.fmt(r.impressions)}</td><td>${DMP.fmt(r.clicks)}</td>
+        <td><b>${money(r.amount)}</b></td>
+        <td>${r.status === 'paid' ? '<span class="badge badge-ok">مدفوع</span>' : '<span class="badge badge-warn">مستحق</span>'}</td>
+        <td>${r.status !== 'paid' ? `<button class="btn btn-sm" onclick="markPaid('${r.id}')">تم الدفع</button>` : ''}</td>
+      </tr>`).join('') + '</tbody>'
+    : '<tbody><tr><td class="muted">مفيش أرباح في الحالة دي.</td></tr></tbody>';
 }
 
-async function loadAdvertisers() {
-  const d = await DMP.api('/api/admin/advertisers');
-  const el = document.getElementById('advertisersTable');
-  if (!d.advertisers.length) { el.innerHTML = '<div class="empty"><p>مفيش معلنين لسه.</p></div>'; return; }
-  el.innerHTML = `<table><thead><tr><th>الشركة</th><th>المسؤول</th><th>الإيميل</th><th>الهاتف</th><th>حملات</th><th>ميزانيات</th><th>ظهور</th></tr></thead><tbody>
-    ${d.advertisers.map(a => `<tr>
-      <td><b>${DMP.esc(a.company || '—')}</b></td>
-      <td class="small">${DMP.esc(a.name)}</td>
-      <td class="small muted">${DMP.esc(a.email)}</td>
-      <td class="small mono" style="font-size:12px">${DMP.esc(a.phone || '—')}</td>
-      <td class="small">${DMP.fmt(a.campaigns)}</td>
-      <td class="small"><b>${DMP.egp(a.budget)}</b></td>
-      <td class="small">${DMP.fmt(a.impressions)}</td>
-    </tr>`).join('')}</tbody></table>`;
+async function markPaid(id) {
+  try {
+    await DMP.api('/api/admin/earnings/' + id + '/pay', { method: 'POST', body: {} });
+    DMP.toast('اتسجل كمدفوع', 'ok');
+    loadMoney();
+  } catch (e) { DMP.toast(e.message, 'danger'); }
 }
 
-async function loadApps() {
-  const d = await DMP.api('/api/admin/apps');
-  const el = document.getElementById('appsTable');
-  if (!d.apps.length) { el.innerHTML = '<div class="empty"><p>مفيش تطبيقات لسه.</p></div>'; return; }
-  el.innerHTML = `<table><thead><tr><th>التطبيق</th><th>المنصة</th><th>صاحب التطبيق</th><th>الحالة</th><th>حملات</th><th>ظهور</th><th>نقرات</th><th>مستحق</th></tr></thead><tbody>
-    ${d.apps.map(a => `<tr>
-      <td><b>${DMP.esc(a.name)}</b>${a.website ? `<div class="tiny muted">${DMP.esc(a.website)}</div>` : ''}</td>
-      <td class="small">${DMP.esc(PLATFORMS[a.platform] || a.platform)}</td>
-      <td class="small">${DMP.esc(a.publisher_name)}<div class="tiny muted">${DMP.esc(a.publisher_email)}</div></td>
-      <td>${a.status === 'active' ? '<span class="badge badge-ok">شغال</span>' : '<span class="badge badge-warn">موقوف</span>'}</td>
-      <td class="small">${DMP.fmt(a.campaigns_count)}</td>
-      <td class="small">${DMP.fmt(a.impressions)}</td>
-      <td class="small">${DMP.fmt(a.clicks)}</td>
-      <td class="small"><b>${DMP.egp(a.earn)}</b></td>
-    </tr>`).join('')}</tbody></table>`;
+async function recomputeAll() {
+  try {
+    await DMP.api('/api/admin/earnings/recompute', { method: 'POST', body: {} });
+    DMP.toast('اتحسبت الأرباح من جديد', 'ok');
+    nav('money');
+  } catch (e) { DMP.toast(e.message, 'danger'); }
+}
+
+/* ---------------- العملاء ---------------- */
+async function loadPeople() {
+  const [p, a] = await Promise.all([DMP.api('/api/admin/publishers'), DMP.api('/api/admin/advertisers')]);
+  document.getElementById('pubTable').innerHTML = '<thead><tr><th>الاسم</th><th>الإيميل</th><th>ألعاب</th><th>ظهور</th><th>أرباح</th></tr></thead><tbody>' +
+    (p.publishers || []).map((r) => `<tr><td><b>${DMP.esc(r.name)}</b></td><td class="tiny">${DMP.esc(r.email)}</td>
+      <td>${DMP.fmt(r.games)}</td><td>${DMP.fmt(r.impressions || 0)}</td><td>${money(r.earn || 0)}</td></tr>`).join('') + '</tbody>';
+  document.getElementById('advTable').innerHTML = '<thead><tr><th>الاسم</th><th>الشركة</th><th>الإيميل</th><th>طلبات</th><th>ميزانية</th></tr></thead><tbody>' +
+    (a.advertisers || []).map((r) => `<tr><td><b>${DMP.esc(r.name)}</b></td><td class="tiny">${DMP.esc(r.company || '')}</td>
+      <td class="tiny">${DMP.esc(r.email)}</td><td>${DMP.fmt(r.requests || r.campaigns || 0)}</td><td>${money(r.budget || 0)}</td></tr>`).join('') + '</tbody>';
 }
 
 boot();

@@ -2,8 +2,10 @@
 /**
  * «مصمم يبقى مبرمج» — قاعدة البيانات
  *
- * شبكة إعلانات: معلن بيسجّل حملة → الإدارة بتقبلها وتوزّعها على التطبيقات
- * بأوزان ونسب أرباح → التطبيقات بتعرض الإعلان وبتاخد نصيبها من مبلغ الحملة.
+ * منصة إعلانات وتوزيع داخل الألعاب (In-Game Ad Mediation):
+ *   صاحب لعبة يسجّل → يضيف لعبته وياخد مفتاح ربط
+ *   معلن يقدّم طلب إعلان → الإدارة تراجعه وتعدّله أو ترفضه → توزّعه على الألعاب
+ *   كل لعبة لها قاعدة أرباح (نسبة أو مبلغ ثابت لكل ظهور/نقرة) → سجل أرباح مستحق/مدفوع
  *
  * SQLite مدمجة في Node (node:sqlite) — مفيش أي اعتماد خارجي.
  */
@@ -33,13 +35,13 @@ const ROOT = path.join(__dirname, '..');
   }
 })();
 
-/** نصيب المنصة من مبلغ كل حملة (بالبالمية) — الباقي بيتوزع على التطبيقات */
+/** نصيب المنصة من مبلغ طلب الإعلان (بالبالمية) — الباقي بيتوزع على الألعاب */
 const PLATFORM_SHARE_PERCENT = Math.max(
   0,
   Math.min(100, Number(process.env.PLATFORM_SHARE_PERCENT === undefined ? 50 : process.env.PLATFORM_SHARE_PERCENT))
 );
+
 // مكان البيانات: DB_PATH (ملف القاعدة) أو DATA_DIR (المجلد) أو data/ جوه المشروع.
-// على أي استضافة (Render وغيره) الأفضل تحط DB_PATH على قرص دائم عشان البيانات متضيعش.
 function envPath(name) {
   const v = process.env[name];
   return v && String(v).trim() ? path.resolve(String(v).trim()) : null;
@@ -56,6 +58,89 @@ const db = new DatabaseSync(DB_PATH_FILE);
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA foreign_keys = ON');
 
+/* ------------------------------------------------------------------ */
+/* ترحيل قاعدة بيانات قديمة (تطبيقات/حملات) للشكل الجديد (ألعاب/طلبات) */
+/* ------------------------------------------------------------------ */
+function tableExists(name) {
+  return !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+}
+function columnNames(name) {
+  return db.prepare('PRAGMA table_info(' + name + ')').all().map((c) => c.name);
+}
+function addColumn(table, column, ddl) {
+  if (!columnNames(table).includes(column)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + ddl);
+}
+
+(function migrateLegacy() {
+  try {
+    // apps → games
+    if (tableExists('apps') && !tableExists('games')) {
+      db.exec('ALTER TABLE apps RENAME TO games');
+      addColumn('games', 'genre', 'genre TEXT');
+      addColumn('games', 'game_uid', 'game_uid TEXT');
+      if (columnNames('games').includes('package_id'))
+        db.exec('UPDATE games SET game_uid = package_id WHERE game_uid IS NULL');
+      db.exec("UPDATE games SET status = 'active' WHERE status IN ('active')");
+      db.exec("UPDATE games SET status = 'disabled' WHERE status IN ('paused', 'disabled')");
+      console.log('[migrate] apps → games');
+    }
+
+    // campaigns → ad_requests
+    if (tableExists('campaigns') && !tableExists('ad_requests')) {
+      db.exec('ALTER TABLE campaigns RENAME TO ad_requests');
+      addColumn('ad_requests', 'duration_days', 'duration_days INTEGER');
+      addColumn('ad_requests', 'objective', 'objective TEXT');
+      db.exec(
+        "UPDATE ad_requests SET status = 'pending_review' WHERE status IN ('pending') " +
+          "OR status IS NULL OR status = ''"
+      );
+      db.exec("UPDATE ad_requests SET status = 'completed' WHERE status IN ('ended')");
+      db.exec("UPDATE ad_requests SET status = 'rejected' WHERE status IN ('rejected')");
+      if (tableExists('payment_log')) {
+        if (!columnNames('payment_log').includes('request_id') && columnNames('payment_log').includes('campaign_id'))
+          db.exec('ALTER TABLE payment_log RENAME COLUMN campaign_id TO request_id');
+      }
+      console.log('[migrate] campaigns → ad_requests');
+    }
+
+    // campaign_apps → ad_placements
+    if (tableExists('campaign_apps') && !tableExists('ad_placements')) {
+      db.exec('ALTER TABLE campaign_apps RENAME TO ad_placements');
+      if (columnNames('ad_placements').includes('campaign_id'))
+        db.exec('ALTER TABLE ad_placements RENAME COLUMN campaign_id TO request_id');
+      if (columnNames('ad_placements').includes('app_id'))
+        db.exec('ALTER TABLE ad_placements RENAME COLUMN app_id TO game_id');
+      addColumn('ad_placements', 'earning_mode', "earning_mode TEXT DEFAULT 'percent'");
+      addColumn('ad_placements', 'earning_rate', 'earning_rate REAL DEFAULT 0');
+      console.log('[migrate] campaign_apps → ad_placements');
+    }
+
+    // payouts → earnings_ledger
+    if (tableExists('payouts') && !tableExists('earnings_ledger')) {
+      db.exec('ALTER TABLE payouts RENAME TO earnings_ledger');
+      if (columnNames('earnings_ledger').includes('campaign_id'))
+        db.exec('ALTER TABLE earnings_ledger RENAME COLUMN campaign_id TO request_id');
+      if (columnNames('earnings_ledger').includes('app_id'))
+        db.exec('ALTER TABLE earnings_ledger RENAME COLUMN app_id TO game_id');
+      db.exec("UPDATE earnings_ledger SET status = 'due' WHERE status = 'pending'");
+      console.log('[migrate] payouts → earnings_ledger');
+    }
+
+    // events: أعمدة جديدة
+    if (tableExists('events')) {
+      if (columnNames('events').includes('campaign_id'))
+        db.exec('ALTER TABLE events RENAME COLUMN campaign_id TO request_id');
+      if (columnNames('events').includes('app_id'))
+        db.exec('ALTER TABLE events RENAME COLUMN app_id TO game_id');
+    }
+  } catch (e) {
+    console.error('[migrate] تحذير: الترحيل ما كملش — ' + e.message);
+  }
+})();
+
+/* ------------------------------------------------------------------ */
+/* المخطط                                                              */
+/* ------------------------------------------------------------------ */
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id         TEXT PRIMARY KEY,
@@ -80,38 +165,42 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL
 );
 
--- تطبيقات وألعاب أصحاب التطبيقات
-CREATE TABLE IF NOT EXISTS apps (
+-- الألعاب (تطبيقات وألعاب أصحاب الألعاب) + مفتاح الربط
+CREATE TABLE IF NOT EXISTS games (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL,
   name       TEXT NOT NULL,
+  genre      TEXT,                             -- نوع اللعبة
   platform   TEXT NOT NULL DEFAULT 'web',
-  package_id TEXT,
+  game_uid   TEXT,                             -- معرف اللعبة عند المطور (package / domain / app id)
   website    TEXT,
-  api_key    TEXT NOT NULL UNIQUE,
-  status     TEXT NOT NULL DEFAULT 'active',
+  api_key    TEXT NOT NULL UNIQUE,             -- مفتاح الربط (API Key)
+  status     TEXT NOT NULL DEFAULT 'pending_review',  -- pending_review | active | disabled
   created_at TEXT NOT NULL
 );
 
--- حملات المعلنين
-CREATE TABLE IF NOT EXISTS campaigns (
+-- طلبات الإعلانات
+CREATE TABLE IF NOT EXISTS ad_requests (
   id            TEXT PRIMARY KEY,
   advertiser_id TEXT NOT NULL,
-  brand         TEXT,                -- اسم الشركة / العلامة
+  brand         TEXT,                 -- اسم الشركة / العلامة
   title         TEXT NOT NULL,
   body          TEXT,
   image_url     TEXT,
   click_url     TEXT NOT NULL,
   cta           TEXT,
-  placement     TEXT NOT NULL,       -- banner | after_deal | native_card | sidebar | fullscreen
-  budget_cents  INTEGER NOT NULL DEFAULT 0,   -- مبلغ الحملة بالجنيه × 100
+  placement     TEXT NOT NULL DEFAULT 'banner',
+  budget_cents  INTEGER NOT NULL DEFAULT 0,   -- الميزانية بالجنيه × 100
+  duration_days INTEGER,                      -- مدة العرض بالأيام (اختياري)
+  objective     TEXT,                          -- هدف الطلب / ملاحظات المعلن
   contact_name  TEXT,
   contact_phone TEXT,
   contact_email TEXT,
-  status        TEXT NOT NULL DEFAULT 'pending', -- pending | approved | rejected | paused | ended
+  -- دورة الحالة: قيد المراجعة → مقبول → قيد التوزيع → مكتمل / مرفوض
+  status        TEXT NOT NULL DEFAULT 'pending_review',
   admin_note    TEXT,
-  -- الدفع المقدم: الحملة مش بتشتغل غير بعد تأكيد الدفع
-  payment_status TEXT NOT NULL DEFAULT 'unpaid', -- unpaid | claimed | paid | refunded
+  -- الدفع (اختياري حسب إعداد REQUIRE_PAYMENT)
+  payment_status TEXT NOT NULL DEFAULT 'unpaid',
   payment_method TEXT,
   payment_ref    TEXT,
   payment_proof  TEXT,
@@ -121,10 +210,10 @@ CREATE TABLE IF NOT EXISTS campaigns (
   decided_at    TEXT
 );
 
--- سجل حركات الدفع (للمراجعة والمحاسبة)
+-- سجل حركات الدفع
 CREATE TABLE IF NOT EXISTS payment_log (
   id           TEXT PRIMARY KEY,
-  campaign_id  TEXT NOT NULL,
+  request_id   TEXT NOT NULL,
   action       TEXT NOT NULL,   -- claim | confirm | reject | refund
   method       TEXT,
   ref          TEXT,
@@ -133,25 +222,26 @@ CREATE TABLE IF NOT EXISTS payment_log (
   actor_id     TEXT,
   created_at   TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_paylog_campaign ON payment_log (campaign_id, created_at);
 
--- توزيع الحملة على التطبيقات (وزن + نصيب من الأرباح)
-CREATE TABLE IF NOT EXISTS campaign_apps (
-  id            TEXT PRIMARY KEY,
-  campaign_id   TEXT NOT NULL,
-  app_id        TEXT NOT NULL,
-  weight        INTEGER NOT NULL DEFAULT 10,
-  share_percent REAL NOT NULL DEFAULT 0,
-  status        TEXT NOT NULL DEFAULT 'active',
-  created_at    TEXT NOT NULL,
-  UNIQUE (campaign_id, app_id)
+-- توزيع الطلب على الألعاب (Allocations) + قاعدة أرباح كل لعبة
+CREATE TABLE IF NOT EXISTS ad_placements (
+  id             TEXT PRIMARY KEY,
+  request_id     TEXT NOT NULL,
+  game_id        TEXT NOT NULL,
+  weight         INTEGER NOT NULL DEFAULT 10,   -- وزن الظهور
+  share_percent  REAL NOT NULL DEFAULT 0,       -- نصيب اللعبة من مبلغ الطلب (وضع النسبة)
+  earning_mode   TEXT NOT NULL DEFAULT 'percent', -- percent | fixed_impression | fixed_click
+  earning_rate   REAL NOT NULL DEFAULT 0,       -- النسبة % أو القيمة بالجنيه لكل ظهور/نقرة
+  status         TEXT NOT NULL DEFAULT 'active',
+  created_at     TEXT NOT NULL,
+  UNIQUE (request_id, game_id)
 );
 
 -- أحداث الظهور والنقر
 CREATE TABLE IF NOT EXISTS events (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  campaign_id TEXT NOT NULL,
-  app_id      TEXT NOT NULL,
+  request_id  TEXT NOT NULL,
+  game_id     TEXT NOT NULL,
   type        TEXT NOT NULL,
   placement   TEXT,
   session_id  TEXT,
@@ -160,46 +250,67 @@ CREATE TABLE IF NOT EXISTS events (
   created_at  TEXT NOT NULL
 );
 
--- مستحقات التطبيقات من كل حملة
-CREATE TABLE IF NOT EXISTS payouts (
+-- سجل الأرباح (Earnings_Ledger): مستحق / مدفوع
+CREATE TABLE IF NOT EXISTS earnings_ledger (
   id            TEXT PRIMARY KEY,
-  campaign_id   TEXT NOT NULL,
-  app_id        TEXT NOT NULL,
+  request_id    TEXT NOT NULL,
+  game_id       TEXT NOT NULL,
   publisher_id  TEXT NOT NULL,
   amount_cents  INTEGER NOT NULL DEFAULT 0,
   impressions   INTEGER NOT NULL DEFAULT 0,
   clicks        INTEGER NOT NULL DEFAULT 0,
-  status        TEXT NOT NULL DEFAULT 'pending',  -- pending | paid
+  status        TEXT NOT NULL DEFAULT 'due',   -- due | paid
   created_at    TEXT NOT NULL,
   paid_at       TEXT,
-  UNIQUE (campaign_id, app_id)
+  UNIQUE (request_id, game_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_events_campaign ON events (campaign_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_events_app      ON events (app_id, created_at);
+-- إشعارات المستخدمين (المعلن أساسًا)
+CREATE TABLE IF NOT EXISTS notifications (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  type       TEXT NOT NULL,      -- request_approved | request_rejected | request_distributed | request_completed | request_edited | payment_confirmed
+  title      TEXT NOT NULL,
+  body       TEXT,
+  request_id TEXT,
+  game_id    TEXT,
+  read_at    TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_request  ON events (request_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_events_game     ON events (game_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_events_type     ON events (type, created_at);
-CREATE INDEX IF NOT EXISTS idx_apps_user       ON apps (user_id);
-CREATE INDEX IF NOT EXISTS idx_campaigns_adv   ON campaigns (advertiser_id, status);
-CREATE INDEX IF NOT EXISTS idx_dist_campaign   ON campaign_apps (campaign_id);
-CREATE INDEX IF NOT EXISTS idx_dist_app        ON campaign_apps (app_id, status);
-CREATE INDEX IF NOT EXISTS idx_payouts_pub     ON payouts (publisher_id, status);
+CREATE INDEX IF NOT EXISTS idx_games_user      ON games (user_id);
+CREATE INDEX IF NOT EXISTS idx_games_status    ON games (status);
+CREATE INDEX IF NOT EXISTS idx_requests_adv    ON ad_requests (advertiser_id, status);
+CREATE INDEX IF NOT EXISTS idx_requests_status ON ad_requests (status);
+CREATE INDEX IF NOT EXISTS idx_placements_req  ON ad_placements (request_id);
+CREATE INDEX IF NOT EXISTS idx_placements_game ON ad_placements (game_id, status);
+CREATE INDEX IF NOT EXISTS idx_ledger_pub      ON earnings_ledger (publisher_id, status);
+CREATE INDEX IF NOT EXISTS idx_ledger_game     ON earnings_ledger (game_id, status);
+CREATE INDEX IF NOT EXISTS idx_notif_user      ON notifications (user_id, read_at);
+CREATE INDEX IF NOT EXISTS idx_paylog_request  ON payment_log (request_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_exp    ON sessions (expires_at);
 `);
 
+/* ------------------------------------------------------------------ */
+/* كتالوجات                                                            */
+/* ------------------------------------------------------------------ */
 /** كتالوج المواضع الإعلانية */
 const PLACEMENTS = [
   {
     key: 'banner',
     label: 'شريط (Banner)',
     format: 'banner',
-    desc: 'شريط ثابت أسفل الشاشة أو في تذييل الصفحة.',
+    desc: 'شريط ثابت أسفل الشاشة أو في تذييل اللعبة.',
     size: '320×50 / 728×90',
   },
   {
     key: 'after_deal',
     label: 'بعد كل صفقة (Interstitial)',
     format: 'interstitial',
-    desc: 'شاشة تظهر بعد إتمام صفقة أو خطوة مهمة في التطبيق.',
+    desc: 'شاشة تظهر بعد إتمام صفقة أو خطوة مهمة في اللعبة.',
     size: 'شاشة كاملة',
   },
   {
@@ -213,53 +324,90 @@ const PLACEMENTS = [
     key: 'sidebar',
     label: 'جانبي (Sidebar)',
     format: 'sidebar',
-    desc: 'مساحة إعلانية على جانب الصفحة في نسخ الويب.',
+    desc: 'مساحة إعلانية على جانب الشاشة في نسخ الويب.',
     size: '300×250',
   },
   {
     key: 'fullscreen',
     label: 'شاشة كاملة عند الفتح',
     format: 'fullscreen',
-    desc: 'إعلان يغطي الشاشة أول ما التطبيق يفتح.',
+    desc: 'إعلان يغطي الشاشة أول ما اللعبة تفتح.',
     size: 'شاشة كاملة',
   },
 ];
 
 const PLATFORMS = [
-  { key: 'web', label: 'موقع / ويب' },
+  { key: 'web', label: 'HTML / ويب' },
   { key: 'react', label: 'React / Next.js' },
   { key: 'unity', label: 'Unity (C#)' },
   { key: 'android', label: 'Android (Kotlin / Java)' },
   { key: 'flutter', label: 'Flutter' },
   { key: 'reactnative', label: 'React Native' },
-  { key: 'python', label: 'Python' },
+  { key: 'python', label: 'Python (Pygame وغيره)' },
+  { key: 'godot', label: 'Godot' },
   { key: 'php', label: 'PHP' },
   { key: 'other', label: 'منصة تانية' },
 ];
 
+/** أنواع الألعاب */
+const GENRES = [
+  { key: 'action', label: 'أكشن' },
+  { key: 'puzzle', label: 'ألغاز / Puzzle' },
+  { key: 'racing', label: 'سباق' },
+  { key: 'sports', label: 'رياضة' },
+  { key: 'strategy', label: 'استراتيجية' },
+  { key: 'card', label: 'كروت / طاولة' },
+  { key: 'trivia', label: 'أسئلة ومعلومات' },
+  { key: 'kids', label: 'أطفال' },
+  { key: 'educational', label: 'تعليمي' },
+  { key: 'casual', label: 'كاجوال' },
+  { key: 'other', label: 'نوع تاني' },
+];
+
 const ROLE_LABELS = {
-  publisher: 'صاحب تطبيق',
+  publisher: 'صاحب لعبة',
   advertiser: 'معلن',
   admin: 'إدارة',
 };
 
-const PAYMENT_STATUS = {
-  unpaid: { label: 'مش مدفوعة', badge: 'badge-danger' },
-  claimed: { label: 'بانتظار تأكيد الدفع', badge: 'badge-warn' },
-  paid: { label: 'مدفوعة', badge: 'badge-ok' },
-  refunded: { label: 'مرتجعة', badge: 'badge' },
+/** حالة اللعبة */
+const GAME_STATUS = {
+  pending_review: { label: 'بانتظار المراجعة', badge: 'badge-warn' },
+  active: { label: 'مفعّلة', badge: 'badge-ok' },
+  disabled: { label: 'موقوفة', badge: 'badge' },
 };
 
-const CAMPAIGN_STATUS = {
-  pending: { label: 'معلّقة', badge: 'badge-warn' },
-  approved: { label: 'شغالة', badge: 'badge-ok' },
-  rejected: { label: 'مرفوضة', badge: 'badge-danger' },
-  paused: { label: 'موقوفة', badge: 'badge' },
-  ended: { label: 'خلصت', badge: 'badge' },
+/** دورة حياة طلب الإعلان */
+const REQUEST_STATUS = {
+  pending_review: { label: 'قيد المراجعة', badge: 'badge-warn' },
+  approved: { label: 'مقبول', badge: 'badge-ok' },
+  in_distribution: { label: 'قيد التوزيع', badge: 'badge-info' },
+  completed: { label: 'مكتمل', badge: 'badge' },
+  rejected: { label: 'مرفوض', badge: 'badge-danger' },
 };
+
+const PAYMENT_STATUS = {
+  unpaid: { label: 'مش مدفوع', badge: 'badge-danger' },
+  claimed: { label: 'بانتظار تأكيد الدفع', badge: 'badge-warn' },
+  paid: { label: 'مدفوع', badge: 'badge-ok' },
+  refunded: { label: 'مرتجع', badge: 'badge' },
+};
+
+/** قواعد أرباح اللعبة */
+const EARNING_MODES = [
+  { key: 'percent', label: 'نسبة من مبلغ الطلب', unit: '%', hint: 'نصيب اللعبة من مبلغ الطلب (مجموع كل الألعاب = 100%)' },
+  { key: 'fixed_impression', label: 'مبلغ ثابت لكل ظهور', unit: 'ج.م / ظهور', hint: 'مثال: 0.05 جنيه لكل ظهور' },
+  { key: 'fixed_click', label: 'مبلغ ثابت لكل نقرة', unit: 'ج.م / نقرة', hint: 'مثال: 0.50 جنيه لكل نقرة' },
+];
 
 function placementByKey(key) {
   return PLACEMENTS.find((p) => p.key === key) || null;
+}
+function genreByKey(key) {
+  return GENRES.find((g) => g.key === key) || null;
+}
+function earningModeByKey(key) {
+  return EARNING_MODES.find((m) => m.key === key) || null;
 }
 
 module.exports = {
@@ -271,8 +419,13 @@ module.exports = {
   DB_PATH: DB_PATH_FILE,
   PLACEMENTS,
   PLATFORMS,
+  GENRES,
   ROLE_LABELS,
-  CAMPAIGN_STATUS,
+  GAME_STATUS,
+  REQUEST_STATUS,
   PAYMENT_STATUS,
+  EARNING_MODES,
   placementByKey,
+  genreByKey,
+  earningModeByKey,
 };
