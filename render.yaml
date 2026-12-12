@@ -1,0 +1,31 @@
+# Render Blueprint — «مصمم يبقى مبرمج»
+# ارفع الملف ده في جذر الريبو، وبعدين من Render: New → Blueprint → اختار الريبو.
+services:
+  - type: web
+    name: dmp-platform
+    runtime: node
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: ADMIN_AUTO_LOGIN
+        value: "0"
+      - key: ADMIN_EMAIL
+        value: admin@dmp.local
+      - key: ADMIN_PASSWORD      # حطها من لوحة Render (مش هنا)
+        sync: false
+      - key: BASE_URL            # https://<اسم الخدمة>.onrender.com
+        sync: false
+      - key: DB_PATH
+        value: /var/data/dmp.db
+      - key: PLATFORM_SHARE_PERCENT
+        value: "50"
+      - key: PAY_WHATSAPP
+        value: "201158501482"
+
+    # مهم: من غير قرص دائم، قاعدة البيانات بتتمسح مع كل نشر.
+    # القرص متاح على الخطط المدفوعة. شيل علامة التعليق لو عندك خطة مدفوعة.
+    # disk:
+    #   name: dmp-data
+    #   mountPath: /var/data
+    #   sizeGB: 1

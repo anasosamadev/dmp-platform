@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة الإدارة — مصمم يبقى مبرمج</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%235b4bff'/><text x='16' y='22' font-size='14' font-family='monospace' fill='white' text-anchor='middle'>&lt;/&gt;</text></svg>">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="side side-dark">
+    <a class="logo" href="/">
+      <span class="logo-mark"><span>&lt;/&gt;</span></span>
+      مصمم يبقى مبرمج
+    </a>
+    <div class="tiny muted" style="padding:0 12px 10px;font-weight:700">لوحة الإدارة</div>
+    <a class="side-link active" href="#" data-go="overview"><span class="ic">◔</span> <span>نظرة عامة</span></a>
+    <a class="side-link" href="#" data-go="campaigns"><span class="ic">✎</span> <span>الحملات</span> <span class="badge badge-warn" id="pendBadge" style="margin-inline-start:auto">0</span></a>
+    <a class="side-link" href="#" data-go="payouts"><span class="ic">₤</span> <span>المستحقات</span></a>
+    <a class="side-link" href="#" data-go="publishers"><span class="ic">☺</span> <span>أصحاب التطبيقات</span></a>
+    <a class="side-link" href="#" data-go="advertisers"><span class="ic">▤</span> <span>المعلنون</span></a>
+    <a class="side-link" href="#" data-go="apps"><span class="ic">▦</span> <span>التطبيقات</span></a>
+    <div class="side-foot">
+      <div class="side-user">
+        <div class="avatar" id="avatar">؟</div>
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:13.5px" id="userName">—</div>
+          <div class="tiny muted">أدمن</div>
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px" onclick="DMP.logout()">خروج</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="page-head">
+      <div>
+        <h1 id="pageTitle">نظرة عامة</h1>
+        <p id="pageSub">كل حاجة على الشبكة من مكان واحد.</p>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="refreshBtn">↻ تحديث</button>
+    </div>
+
+    <div class="stat-grid">
+      <div class="card stat"><div class="lbl">أصحاب تطبيقات</div><div class="val" id="kPublishers">0</div></div>
+      <div class="card stat"><div class="lbl">معلنون</div><div class="val" id="kAdvertisers">0</div></div>
+      <div class="card stat"><div class="lbl">التطبيقات</div><div class="val" id="kApps">0</div></div>
+      <div class="card stat"><div class="lbl">حملات معلّقة</div><div class="val" id="kPending">0</div><div class="delta" id="kClaimed">—</div></div>
+      <div class="card stat"><div class="lbl">حملات شغالة</div><div class="val" id="kActive">0</div></div>
+      <div class="card stat"><div class="lbl">ميزانيات شغالة</div><div class="val" id="kBudget" style="font-size:21px">0</div></div>
+      <div class="card stat"><div class="lbl">نصيب المنصة <span class="tiny muted" id="kPlatformPct"></span></div><div class="val" id="kPlatform" style="font-size:21px;color:var(--brand-dark)">0</div><div class="delta">من ميزانيات الحملات</div></div>
+      <div class="card stat"><div class="lbl">مستحقات معلّقة</div><div class="val" id="kPayouts" style="font-size:21px">0</div><div class="delta" id="kPayoutsSub">—</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:22px">
+      <div class="card-head"><h3>آخر 14 يوم</h3><span class="tiny muted">ظهور (بنفسجي) / نقرات (أخضر)</span></div>
+      <div class="card-pad"><div class="bars" id="chart"></div></div>
+    </div>
+
+    <div id="panes">
+      <div data-pane="overview">
+        <div class="card">
+          <div class="card-head"><h3>أكتر التطبيقات ظهورًا</h3></div>
+          <div class="table-wrap" id="topApps"></div>
+        </div>
+      </div>
+
+      <div data-pane="campaigns" class="hidden">
+        <div class="row" style="margin-bottom:14px;gap:8px">
+          <button class="chip active" data-status="pending">معلّقة</button>
+          <button class="chip" data-status="approved">شغالة</button>
+          <button class="chip" data-status="rejected">مرفوضة</button>
+          <button class="chip" data-status="awaiting_payment">بانتظار الدفع</button>
+          <button class="chip" data-status="all">الكل</button>
+        </div>
+        <div class="card"><div class="table-wrap" id="campTable"></div></div>
+      </div>
+
+      <div data-pane="payouts" class="hidden">
+        <div class="row-between" style="margin-bottom:14px">
+          <p class="small muted">المستحقات بتتحسب بنصيب المنصة الحالي (<span id="payPct">50</span>%).</p>
+          <button class="btn btn-ghost btn-sm" id="recomputeBtn">↻ إعادة حساب المستحقات</button>
+        </div>
+        <div class="card"><div class="table-wrap" id="payoutsTable"></div></div>
+      </div>
+
+      <div data-pane="publishers" class="hidden">
+        <div class="card"><div class="table-wrap" id="publishersTable"></div></div>
+      </div>
+
+      <div data-pane="advertisers" class="hidden">
+        <div class="card"><div class="table-wrap" id="advertisersTable"></div></div>
+      </div>
+
+      <div data-pane="apps" class="hidden">
+        <div class="card"><div class="table-wrap" id="appsTable"></div></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="/js/ui.js"></script>
+<script>
+const PLACEMENTS = {
+  banner: 'شريط (Banner)', after_deal: 'بعد كل صفقة', native_card: 'كارت مدمج',
+  sidebar: 'جانبي', fullscreen: 'شاشة كاملة',
+};
+const PLATFORMS = {
+  web: 'ويب', react: 'React', unity: 'Unity', android: 'Android', flutter: 'Flutter',
+  reactnative: 'React Native', python: 'Python', php: 'PHP', other: 'أخرى',
+};
+const PAYSTATUS = {
+  unpaid: ['badge-danger', 'مش مدفوعة'],
+  claimed: ['badge-warn', 'بانتظار تأكيد الدفع'],
+  paid: ['badge-ok', 'مدفوعة'],
+  refunded: ['badge', 'مرتجعة'],
+};
+const CSTATUS = {
+  pending: ['badge-warn', 'بانتظار المراجعة'],
+  approved: ['badge-ok', 'شغالة'],
+  rejected: ['badge-danger', 'مرفوضة'],
+  paused: ['badge', 'موقوفة'],
+  ended: ['badge', 'خلصت'],
+};
+let campStatus = 'pending';
+let ALL_APPS = [];
+
+async function boot() {
+  const user = await DMP.requireUser('admin');
+  if (!user) return;
+  document.getElementById('userName').textContent = user.name;
+  document.getElementById('avatar').textContent = DMP.initials(user.name);
+  DMP.tabify(document.getElementById('panes'));
+  wire();
+  await refreshAll();
+}
+
+function wire() {
+  document.querySelectorAll('[data-go]').forEach(a => {
+    a.onclick = (e) => {
+      e.preventDefault();
+      document.querySelectorAll('[data-go]').forEach(x => x.classList.toggle('active', x === a));
+      document.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== a.dataset.go));
+      const titles = {
+        overview: ['نظرة عامة', 'كل حاجة على الشبكة من مكان واحد.'],
+        campaigns: ['الحملات', 'راجع حملات المعلنين، اقبلها، ووزّعها على التطبيقات بأوزان.'],
+        payouts: ['المستحقات', 'نصيب كل تطبيق من كل حملة، وسجّل التحويلات.'],
+        publishers: ['أصحاب التطبيقات', 'الحسابات والتطبيقات والأرباح.'],
+        advertisers: ['المعلنون', 'الشركات والحملات والميزانيات.'],
+        apps: ['التطبيقات', 'كل التطبيقات المسجلة وحالتها.'],
+      };
+      document.getElementById('pageTitle').textContent = titles[a.dataset.go][0];
+      document.getElementById('pageSub').textContent = titles[a.dataset.go][1];
+      if (a.dataset.go === 'campaigns') loadCampaigns();
+      if (a.dataset.go === 'payouts') loadPayouts();
+      if (a.dataset.go === 'publishers') loadPublishers();
+      if (a.dataset.go === 'advertisers') loadAdvertisers();
+      if (a.dataset.go === 'apps') loadApps();
+    };
+  });
+  document.querySelectorAll('[data-status]').forEach(c => {
+    c.onclick = () => {
+      campStatus = c.dataset.status;
+      document.querySelectorAll('[data-status]').forEach(x => x.classList.toggle('active', x === c));
+      loadCampaigns();
+    };
+  });
+  document.getElementById('refreshBtn').onclick = refreshAll;
+  document.getElementById('recomputeBtn').onclick = async () => {
+    if (!confirm('هيعيد حساب كل المستحقات غير المحوّلة حسب النسب الحالية. تكمل؟')) return;
+    try {
+      await DMP.api('/api/admin/payouts/recompute', { body: {} });
+      DMP.toast('اتعاد حساب المستحقات ✓', 'ok');
+      await refreshAll(); loadPayouts();
+    } catch (e) { DMP.toast(e.message, 'err'); }
+  };
+}
+
+async function refreshAll() {
+  const ov = await DMP.api('/api/admin/overview');
+  const t = ov.totals;
+  document.getElementById('kPublishers').textContent = DMP.fmt(t.publishers);
+  document.getElementById('kAdvertisers').textContent = DMP.fmt(t.advertisers);
+  document.getElementById('kApps').textContent = DMP.fmt(t.apps);
+  document.getElementById('kPending').textContent = DMP.fmt(t.pending);
+  document.getElementById('kActive').textContent = DMP.fmt(t.active_campaigns);
+  document.getElementById('kPlatform').textContent = DMP.egp(t.platform_revenue);
+  document.getElementById('kPlatformPct').textContent = '(' + t.platform_share_percent + '%)';
+  const pp = document.getElementById('payPct'); if (pp) pp.textContent = t.platform_share_percent;
+  document.getElementById('kPayoutsSub').textContent = 'اتحول ' + DMP.egp(t.payouts_paid);
+  document.getElementById('kClaimed').textContent = t.payments_claimed
+    ? t.payments_claimed + ' دفع بانتظار التأكيد'
+    : 'مفيش مدفوعات معلّقة';
+  document.getElementById('kBudget').textContent = DMP.egp(t.budget_total);
+  document.getElementById('kPayouts').textContent = DMP.egp(t.payouts_pending);
+  document.getElementById('pendBadge').textContent = DMP.fmt(t.pending);
+  document.getElementById('chart').innerHTML = ov.series.length
+    ? DMP.bars(ov.series)
+    : '<p class="small muted">مفيش بيانات لسه.</p>';
+  document.getElementById('topApps').innerHTML = ov.topApps.length
+    ? `<table><thead><tr><th>التطبيق</th><th>المنصة</th><th>صاحب التطبيق</th><th>ظهور</th><th>نقرات</th><th>مستحق</th></tr></thead><tbody>
+        ${ov.topApps.map(a => `<tr><td><b>${DMP.esc(a.name)}</b></td><td class="small">${DMP.esc(PLATFORMS[a.platform] || a.platform)}</td><td class="small muted">${DMP.esc(a.email)}</td><td>${DMP.fmt(a.impressions)}</td><td>${DMP.fmt(a.clicks)}</td><td class="small">${DMP.egp(a.earn)}</td></tr>`).join('')}
+      </tbody></table>`
+    : '<div class="empty"><p>مفيش تطبيقات لسه.</p></div>';
+  if (!document.querySelector('[data-pane="campaigns"]').classList.contains('hidden')) loadCampaigns();
+}
+
+async function loadCampaigns() {
+  const q = campStatus === 'awaiting_payment' ? 'all' : campStatus;
+  const d = await DMP.api('/api/admin/campaigns?status=' + q);
+  if (campStatus === 'awaiting_payment') {
+    d.campaigns = d.campaigns.filter((c) => c.payment_status === 'claimed');
+  }
+  const el = document.getElementById('campTable');
+  if (!d.campaigns.length) {
+    el.innerHTML = '<div class="empty"><div class="big">✓</div><h4>مفيش حملات هنا</h4><p>كل الحملات في الحالة دي اتعالجت.</p></div>';
+    return;
+  }
+  el.innerHTML = `<table>
+    <thead><tr><th>الحملة</th><th>المعلن</th><th>الموضع</th><th>الميزانية</th><th>الحالة</th><th>الدفع</th><th>توزيع</th><th>ظهور</th><th></th></tr></thead>
+    <tbody>${d.campaigns.map(c => `<tr>
+      <td><div class="row" style="gap:10px">
+        ${c.image_url ? `<img src="${DMP.esc(c.image_url)}" style="width:40px;height:40px;border-radius:8px;object-fit:cover" onerror="this.style.visibility='hidden'">` : '<div style="width:40px;height:40px;border-radius:8px;background:linear-gradient(135deg,#5b4bff,#00b894)"></div>'}
+        <div><b>${DMP.esc(c.title)}</b><div class="tiny muted">${DMP.esc(c.brand || '')}</div></div>
+      </div></td>
+      <td class="small">${DMP.esc(c.advertiser_company || c.advertiser_name)}<div class="tiny muted">${DMP.esc(c.advertiser_email)}</div></td>
+      <td><span class="badge badge-brand">${DMP.esc(PLACEMENTS[c.placement] || c.placement)}</span></td>
+      <td class="small"><b>${DMP.egp(c.budget)}</b></td>
+      <td><span class="badge ${(CSTATUS[c.status] || ['badge','—'])[0]}">${(CSTATUS[c.status] || ['badge','—'])[1]}</span></td>
+      <td><span class="badge ${(PAYSTATUS[c.payment_status] || ['badge','—'])[0]}">${(PAYSTATUS[c.payment_status] || ['badge','—'])[1]}</span>
+        ${c.payment_ref ? `<div class="tiny muted">مرجع: ${DMP.esc(c.payment_ref)}</div>` : ''}</td>
+      <td class="small">${c.apps_count} تطبيق</td>
+      <td class="small">${DMP.fmt(c.impressions)}</td>
+      <td><div class="td-actions">
+        ${c.payment_status === 'claimed' ? `<button class="btn btn-sm" style="background:var(--mint)" onclick="openPaymentReview('${c.id}')">تأكيد الدفع</button>` : ''}
+        <button class="btn btn-sm" onclick="openDistribute('${c.id}')">${c.apps_count ? 'تعديل التوزيع' : 'مراجعة وتوزيع'}</button>
+        ${c.status === 'approved' ? `<button class="btn btn-ghost btn-sm" onclick="setStatus('${c.id}','paused')">إيقاف</button>` : ''}
+        ${c.status === 'paused' ? `<button class="btn btn-ghost btn-sm" onclick="setStatus('${c.id}','approved')">تشغيل</button>` : ''}
+        ${c.status === 'pending' ? `<button class="btn btn-danger btn-sm" onclick="openReject('${c.id}')">رفض</button>` : ''}
+      </div></td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+async function setStatus(id, status) {
+  try {
+    await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/status`, { body: { status } });
+    DMP.toast('اتحدث', 'ok');
+    await refreshAll(); loadCampaigns();
+  } catch (e) { DMP.toast(e.message, 'err'); }
+}
+
+async function openPaymentReview(id) {
+  const cd = await DMP.api('/api/admin/campaigns/' + encodeURIComponent(id));
+  const c = cd.campaign;
+  const m = DMP.modal({
+    body: `
+      <div class="modal-head"><h3>تأكيد دفع الحملة</h3><button class="close-x" data-close>✕</button></div>
+      <div class="modal-body">
+        <div class="card card-pad" style="background:var(--surface-2);padding:14px 16px;margin-bottom:16px">
+          <b>${DMP.esc(c.title)}</b>
+          <div class="tiny muted">${DMP.esc(c.advertiser_company || c.advertiser_name)} · ${DMP.egp(c.budget)}</div>
+          <div class="tiny muted" style="margin-top:6px">رقم الحملة: <b class="mono">${DMP.esc(c.code)}</b> · المعلن بلّغ إنه بعت على واتساب</div>
+          <div class="tiny muted" style="margin-top:4px">تواصل: ${DMP.esc(c.contact_name || '')} · <span class="mono">${DMP.esc(c.contact_phone || '')}</span> · ${DMP.esc(c.contact_email || '')}</div>
+          <a class="small" href="${DMP.esc(c.whatsapp)}" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px">افتح محادثة واتساب الحملة</a>
+          ${c.payment_note ? `<div class="tiny muted" style="margin-top:6px">ملاحظة المعلن: ${DMP.esc(c.payment_note)}</div>` : ''}
+        </div>
+        <div class="field">
+          <label for="payNote">ملاحظة <span class="muted tiny">(اختياري)</span></label>
+          <input class="input" id="payNote" placeholder="مثال: اتأكد استلام المبلغ.">
+        </div>
+        <p class="tiny muted">بعد التأكيد تقدر توزّع الحملة وتشغّلها. قبل كده الإعلان مش بيظهر في أي تطبيق.</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="payConfirm">تأكيد استلام المبلغ</button>
+        <button class="btn btn-danger" id="payReject">رفض التحويل</button>
+        <button class="btn btn-ghost" data-close>إلغاء</button>
+      </div>`,
+  });
+
+  const act = async (action) => {
+    try {
+      await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/payment`, {
+        body: { action, note: m.querySelector('#payNote').value },
+      });
+      m.remove();
+      DMP.toast(action === 'confirm' ? 'الدفع اتأكد ✓' : 'التحويل اترفض', 'ok');
+      await refreshAll(); loadCampaigns();
+    } catch (e) { DMP.toast(e.message, 'err'); }
+  };
+  m.querySelector('#payConfirm').onclick = () => act('confirm');
+  m.querySelector('#payReject').onclick = () => act('reject');
+}
+
+async function openDistribute(id) {
+  const [cd, appsRes] = await Promise.all([
+    DMP.api('/api/admin/campaigns/' + encodeURIComponent(id)),
+    DMP.api('/api/admin/apps'),
+  ]);
+  const c = cd.campaign;
+  const apps = appsRes.apps;
+  const current = new Map(c.distribution.map(d => [d.app_id, d.weight]));
+
+  const rows = apps.map(a => `
+    <tr data-app="${a.id}">
+      <td><input type="checkbox" class="dist-check" ${current.has(a.id) ? 'checked' : ''}></td>
+      <td><b>${DMP.esc(a.name)}</b><div class="tiny muted">${DMP.esc(PLATFORMS[a.platform] || a.platform)} · ${DMP.esc(a.publisher_email)}</div></td>
+      <td class="small">${DMP.fmt(a.impressions)}</td>
+      <td style="width:110px"><input class="input dist-weight" type="number" min="1" max="1000" value="${current.get(a.id) || 10}" style="height:36px;padding:4px 10px" dir="ltr"></td>
+      <td class="small dist-share" style="font-weight:700">—</td>
+      <td class="small dist-earn">—</td>
+    </tr>`).join('');
+
+  const m = DMP.modal({
+    size: 'lg',
+    body: `
+      <div class="modal-head"><h3>توزيع الحملة على التطبيقات</h3><button class="close-x" data-close>✕</button></div>
+      <div class="modal-body">
+        <div class="card card-pad" style="background:var(--surface-2);padding:14px 16px;margin-bottom:16px">
+          <div class="row" style="gap:12px;align-items:flex-start">
+            ${c.image_url ? `<img src="${DMP.esc(c.image_url)}" style="width:56px;height:56px;border-radius:10px;object-fit:cover;flex:none">` : '<div style="width:56px;height:56px;border-radius:10px;background:linear-gradient(135deg,#5b4bff,#00b894);flex:none"></div>'}
+            <div style="min-width:0">
+              <b>${DMP.esc(c.title)}</b>
+              <div class="tiny muted">${DMP.esc(c.advertiser_company || c.advertiser_name)} · ${DMP.esc(PLACEMENTS[c.placement] || c.placement)} · <b>${DMP.egp(c.budget)}</b></div>
+              <div class="tiny muted">${DMP.esc(c.body || '')}</div>
+              <div class="tiny muted">تواصل: ${DMP.esc(c.contact_name || '')} · ${DMP.esc(c.contact_phone || '')} · ${DMP.esc(c.contact_email || '')}</div>
+            </div>
+          </div>
+        </div>
+
+        ${c.payment_status !== 'paid' ? `<div class="card card-pad" style="background:var(--danger-soft);border-color:#f3c9c9;padding:12px 14px;margin-bottom:14px">
+          <b style="color:var(--danger)">الحملة مش مدفوعة.</b>
+          <span class="small">لازم تأكيد الدفع الأول قبل ما تشتغل. تقدر تجهّز التوزيع وتشغّلها بعد التأكيد.</span>
+        </div>` : ''}
+        <div class="row-between" style="margin-bottom:8px">
+          <div class="tiny muted" style="font-weight:700">اختار التطبيقات وحدد وزن كل تطبيق (نصيب الظهور)</div>
+          <button class="btn btn-ghost btn-sm" id="selectAll">تحديد الكل</button>
+        </div>
+        <div class="table-wrap" style="max-height:300px;overflow-y:auto">
+          <table><thead><tr><th></th><th>التطبيق</th><th>ظهوره</th><th>الوزن</th><th>النصيب</th><th>هياخد</th></tr></thead>
+            <tbody id="distBody">${rows}</tbody></table>
+        </div>
+
+        <div class="field" style="margin-top:16px">
+          <label for="dNote">ملاحظة للمعلن <span class="muted tiny">(اختياري)</span></label>
+          <input class="input" id="dNote" value="${DMP.esc(c.admin_note || '')}" placeholder="مثال: اتوزعت على 3 ألعاب، هنقيس أسبوع.">
+        </div>
+        <div class="card card-pad" style="background:var(--brand-soft);border:0;padding:12px 14px;margin-top:6px">
+          <div class="row-between small">
+            <span>مبلغ الحملة: <b>${DMP.egp(c.budget)}</b></span>
+            <span>نصيب المنصة (${c.platform_share_percent}%): <b>${DMP.egp(c.platform_cut)}</b></span>
+            <span>اللي بيتوزع على التطبيقات: <b>${DMP.egp(c.apps_pool)}</b></span>
+          </div>
+        </div>
+        <p class="tiny muted" style="margin-top:8px">النصيب % بيتحسب تلقائيًا من الأوزان، والمبلغ المتاح للتطبيقات بيتوزع عليهم بنفس النسب.</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="distSave">حفظ التوزيع وتشغيل الحملة</button>
+        <button class="btn btn-ghost" data-close>إلغاء</button>
+      </div>`,
+  });
+
+  const body = m.querySelector('#distBody');
+  const budget = Number(c.apps_pool || 0); // المبلغ المتاح للتطبيقات بعد نصيب المنصة
+
+  function recompute() {
+    const rowsArr = [...body.querySelectorAll('tr')];
+    const picked = rowsArr.filter(r => r.querySelector('.dist-check').checked);
+    const total = picked.reduce((s, r) => s + Math.max(1, Number(r.querySelector('.dist-weight').value) || 1), 0);
+    rowsArr.forEach(r => {
+      const on = r.querySelector('.dist-check').checked;
+      const w = Math.max(1, Number(r.querySelector('.dist-weight').value) || 1);
+      const shareEl = r.querySelector('.dist-share');
+      const earnEl = r.querySelector('.dist-earn');
+      if (!on || !total) {
+        shareEl.textContent = '—'; earnEl.textContent = '—';
+        r.style.opacity = '0.55';
+        return;
+      }
+      r.style.opacity = '1';
+      const share = (w / total) * 100;
+      shareEl.textContent = share.toFixed(1) + '%';
+      earnEl.textContent = DMP.egp(budget * share / 100);
+    });
+  }
+  body.addEventListener('input', recompute);
+  body.addEventListener('change', recompute);
+  m.querySelector('#selectAll').onclick = () => {
+    const boxes = [...body.querySelectorAll('.dist-check')];
+    const allOn = boxes.every(b => b.checked);
+    boxes.forEach(b => (b.checked = !allOn));
+    recompute();
+  };
+  recompute();
+
+  m.querySelector('#distSave').onclick = async (e) => {
+    const btn = e.currentTarget;
+    const items = [...body.querySelectorAll('tr')]
+      .filter(r => r.querySelector('.dist-check').checked)
+      .map(r => ({ app_id: r.dataset.app, weight: Math.max(1, Number(r.querySelector('.dist-weight').value) || 1) }));
+    if (!items.length) return DMP.toast('اختار تطبيق واحد على الأقل', 'err');
+    btn.disabled = true;
+    btn.textContent = 'بنحفظ...';
+    try {
+      await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/distribute`, {
+        body: { items, admin_note: m.querySelector('#dNote').value },
+      });
+      await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/approve`, { body: {} });
+      m.remove();
+      DMP.toast('الحملة اتوزعت وشغالة ✓', 'ok');
+      await refreshAll(); loadCampaigns();
+    } catch (err) {
+      DMP.toast(err.message, 'err');
+      btn.disabled = false;
+      btn.textContent = 'حفظ التوزيع وتشغيل الحملة';
+    }
+  };
+}
+
+function openReject(id) {
+  const m = DMP.modal({
+    body: `
+      <div class="modal-head"><h3>رفض الحملة</h3><button class="close-x" data-close>✕</button></div>
+      <form id="rejForm">
+        <div class="modal-body">
+          <div class="field">
+            <label for="rNote">سبب الرفض (المعلن هيشوفه)</label>
+            <textarea class="textarea" id="rNote" placeholder="مثال: المحتوى مخالف لسياسة الإعلانات."></textarea>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-danger" type="submit">رفض الحملة</button>
+          <button class="btn btn-ghost" type="button" data-close>إلغاء</button>
+        </div>
+      </form>`,
+  });
+  m.querySelector('#rejForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await DMP.api(`/api/admin/campaigns/${encodeURIComponent(id)}/reject`, { body: { admin_note: m.querySelector('#rNote').value } });
+      m.remove();
+      DMP.toast('الحملة اترفضت', 'ok');
+      await refreshAll(); loadCampaigns();
+    } catch (err) { DMP.toast(err.message, 'err'); }
+  });
+}
+
+async function loadPayouts() {
+  const d = await DMP.api('/api/admin/payouts');
+  const el = document.getElementById('payoutsTable');
+  if (!d.payouts.length) { el.innerHTML = '<div class="empty"><h4>مفيش مستحقات</h4><p>المستحقات بتتولد تلقائيًا لما توزّع حملة على تطبيقات.</p></div>'; return; }
+  el.innerHTML = `<table><thead><tr><th>التطبيق</th><th>صاحب التطبيق</th><th>الحملة</th><th>المبلغ</th><th>ظهور</th><th>نقرات</th><th>الحالة</th><th></th></tr></thead><tbody>
+    ${d.payouts.map(p => `<tr>
+      <td><b>${DMP.esc(p.app_name)}</b></td>
+      <td class="small">${DMP.esc(p.publisher_name)}<div class="tiny muted">${DMP.esc(p.publisher_email)}</div></td>
+      <td class="small">${DMP.esc(p.campaign_title)}</td>
+      <td><b>${DMP.egp(p.amount)}</b></td>
+      <td class="small">${DMP.fmt(p.impressions)}</td>
+      <td class="small">${DMP.fmt(p.clicks)}</td>
+      <td>${p.status === 'paid' ? '<span class="badge badge-ok">اتحولت</span>' : '<span class="badge badge-warn">مستحقة</span>'}</td>
+      <td><div class="td-actions">${p.status !== 'paid' ? `<button class="btn btn-ghost btn-sm" onclick="payOut('${p.id}')">تسجيل التحويل</button>` : ''}</div></td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+async function payOut(id) {
+  try {
+    await DMP.api(`/api/admin/payouts/${encodeURIComponent(id)}/pay`, { body: {} });
+    DMP.toast('اتسجل التحويل ✓', 'ok');
+    await refreshAll(); loadPayouts();
+  } catch (e) { DMP.toast(e.message, 'err'); }
+}
+
+async function loadPublishers() {
+  const d = await DMP.api('/api/admin/publishers');
+  const el = document.getElementById('publishersTable');
+  if (!d.publishers.length) { el.innerHTML = '<div class="empty"><p>مفيش أصحاب تطبيقات لسه.</p></div>'; return; }
+  el.innerHTML = `<table><thead><tr><th>الاسم</th><th>الإيميل</th><th>تطبيقات</th><th>ظهور</th><th>نقرات</th><th>إجمالي المستحق</th><th>لسه مستلم</th><th>التسجيل</th></tr></thead><tbody>
+    ${d.publishers.map(p => `<tr>
+      <td><div class="row" style="gap:10px"><div class="avatar">${DMP.esc(DMP.initials(p.name))}</div><b>${DMP.esc(p.name)}</b></div></td>
+      <td class="small muted">${DMP.esc(p.email)}</td>
+      <td class="small">${DMP.fmt(p.apps)}</td>
+      <td class="small">${DMP.fmt(p.impressions)}</td>
+      <td class="small">${DMP.fmt(p.clicks)}</td>
+      <td class="small"><b>${DMP.egp(p.earn)}</b></td>
+      <td class="small">${DMP.egp(p.pending)}</td>
+      <td class="tiny muted">${new Date(p.created_at).toLocaleDateString('ar-EG')}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+async function loadAdvertisers() {
+  const d = await DMP.api('/api/admin/advertisers');
+  const el = document.getElementById('advertisersTable');
+  if (!d.advertisers.length) { el.innerHTML = '<div class="empty"><p>مفيش معلنين لسه.</p></div>'; return; }
+  el.innerHTML = `<table><thead><tr><th>الشركة</th><th>المسؤول</th><th>الإيميل</th><th>الهاتف</th><th>حملات</th><th>ميزانيات</th><th>ظهور</th></tr></thead><tbody>
+    ${d.advertisers.map(a => `<tr>
+      <td><b>${DMP.esc(a.company || '—')}</b></td>
+      <td class="small">${DMP.esc(a.name)}</td>
+      <td class="small muted">${DMP.esc(a.email)}</td>
+      <td class="small mono" style="font-size:12px">${DMP.esc(a.phone || '—')}</td>
+      <td class="small">${DMP.fmt(a.campaigns)}</td>
+      <td class="small"><b>${DMP.egp(a.budget)}</b></td>
+      <td class="small">${DMP.fmt(a.impressions)}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+async function loadApps() {
+  const d = await DMP.api('/api/admin/apps');
+  const el = document.getElementById('appsTable');
+  if (!d.apps.length) { el.innerHTML = '<div class="empty"><p>مفيش تطبيقات لسه.</p></div>'; return; }
+  el.innerHTML = `<table><thead><tr><th>التطبيق</th><th>المنصة</th><th>صاحب التطبيق</th><th>الحالة</th><th>حملات</th><th>ظهور</th><th>نقرات</th><th>مستحق</th></tr></thead><tbody>
+    ${d.apps.map(a => `<tr>
+      <td><b>${DMP.esc(a.name)}</b>${a.website ? `<div class="tiny muted">${DMP.esc(a.website)}</div>` : ''}</td>
+      <td class="small">${DMP.esc(PLATFORMS[a.platform] || a.platform)}</td>
+      <td class="small">${DMP.esc(a.publisher_name)}<div class="tiny muted">${DMP.esc(a.publisher_email)}</div></td>
+      <td>${a.status === 'active' ? '<span class="badge badge-ok">شغال</span>' : '<span class="badge badge-warn">موقوف</span>'}</td>
+      <td class="small">${DMP.fmt(a.campaigns_count)}</td>
+      <td class="small">${DMP.fmt(a.impressions)}</td>
+      <td class="small">${DMP.fmt(a.clicks)}</td>
+      <td class="small"><b>${DMP.egp(a.earn)}</b></td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+boot();
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تسجيل صاحب تطبيق — مصمم يبقى مبرمج</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%235b4bff'/><text x='16' y='22' font-size='14' font-family='monospace' fill='white' text-anchor='middle'>&lt;/&gt;</text></svg>">
+</head>
+<body>
+<div class="auth-wrap">
+  <aside class="auth-side">
+    <a class="logo logo-light" href="/">
+      <span class="logo-mark"><span>&lt;/&gt;</span></span>
+      مصمم يبقى مبرمج
+    </a>
+    <div>
+      <h2>سجّل تطبيقك<br>واستلم نصيبك من كل حملة.</h2>
+      <ul>
+        <li><b>✓</b> مفتاح API خاص بكل تطبيق، وتقدر تغيّره في أي وقت.</li>
+        <li><b>✓</b> سطر كود واحد للويب، ومكتبات لـUnity وAndroid وFlutter وPython.</li>
+        <li><b>✓</b> الإدارة بتوزّع الحملات على تطبيقك، وأنت بتشوف نسب أرباحك.</li>
+        <li><b>✓</b> أرقام الظهور والنقرات والمستحقات في لوحتك.</li>
+      </ul>
+    </div>
+    <p class="small" style="color:#7d86a6">لو أنت معلن أو شركة، <a href="/client/register-advertiser.html" style="color:#b9aeff">سجّل من هنا</a>.</p>
+  </aside>
+
+  <main class="auth-main">
+    <div class="auth-card">
+      <h1>حساب صاحب تطبيق</h1>
+      <p class="sub">دقيقة واحدة وتقدر تضيف أول تطبيق وتاخد الكود.</p>
+
+      <form id="regForm" novalidate>
+        <div class="field">
+          <label for="name">الاسم</label>
+          <input class="input" id="name" name="name" autocomplete="name" placeholder="اسمك" required>
+        </div>
+        <div class="field">
+          <label for="email">الإيميل</label>
+          <input class="input" id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required dir="ltr" style="text-align:left">
+        </div>
+        <div class="field">
+          <label for="password">الباسورد</label>
+          <input class="input" id="password" name="password" type="password" autocomplete="new-password" placeholder="8 حروف على الأقل" required>
+          <div class="hint">8 حروف على الأقل.</div>
+        </div>
+        <div id="err" class="hidden" style="background:var(--danger-soft);color:var(--danger);padding:10px 14px;border-radius:10px;font-size:13.5px;margin-bottom:14px"></div>
+        <button class="btn btn-block" id="submitBtn" type="submit">إنشاء الحساب</button>
+      </form>
+
+      <p class="auth-foot">عندك حساب بالفعل؟ <a href="/client/login.html">ادخل من هنا</a></p>
+      <p class="tiny muted" style="text-align:center;margin-top:18px">بإنشاء الحساب أنت موافق على شروط الاستخدام وسياسة الخصوصية.</p>
+    </div>
+  </main>
+</div>
+<script src="/js/ui.js"></script>
+<script>
+const form = document.getElementById('regForm');
+const errBox = document.getElementById('err');
+const btn = document.getElementById('submitBtn');
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  errBox.classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = 'بنجهّز حسابك...';
+  try {
+    await DMP.api('/api/auth/register', {
+      body: {
+        role: 'publisher',
+        name: document.getElementById('name').value,
+        email: document.getElementById('email').value,
+        password: document.getElementById('password').value,
+      },
+    });
+    location.replace('/client/dashboard.html');
+  } catch (err) {
+    errBox.textContent = err.message || 'حصل خطأ، جرب تاني.';
+    errBox.classList.remove('hidden');
+    btn.disabled = false;
+    btn.textContent = 'إنشاء الحساب';
+  }
+});
+</script>
+</body>
+</html>

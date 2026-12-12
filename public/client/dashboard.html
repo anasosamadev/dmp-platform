@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تطبيقاتي — مصمم يبقى مبرمج</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%235b4bff'/><text x='16' y='22' font-size='14' font-family='monospace' fill='white' text-anchor='middle'>&lt;/&gt;</text></svg>">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="side">
+    <a class="logo" href="/">
+      <span class="logo-mark"><span>&lt;/&gt;</span></span>
+      مصمم يبقى مبرمج
+    </a>
+    <div class="tiny muted" style="padding:0 12px 10px;font-weight:700">لوحة صاحب التطبيق</div>
+    <a class="side-link active" href="/client/dashboard.html"><span class="ic">▦</span> <span>تطبيقاتي</span></a>
+    <a class="side-link" href="/client/dashboard.html#stats"><span class="ic">◔</span> <span>الأرقام</span></a>
+    <a class="side-link" href="/#code"><span class="ic">⌘</span> <span>مكتبات التركيب</span></a>
+    <a class="side-link" href="/demo/app.html"><span class="ic">▶</span> <span>تطبيق تجريبي</span></a>
+    <div class="side-foot">
+      <div class="side-user">
+        <div class="avatar" id="avatar">؟</div>
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:13.5px" id="userName">—</div>
+          <div class="tiny muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="userEmail">—</div>
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px" onclick="DMP.logout()">خروج</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="page-head">
+      <div>
+        <h1>تطبيقاتي</h1>
+        <p>كل تطبيق له مفتاح API ومكان إعلاني مستقل، والأرباح بتتحسب لكل حملة على حدة.</p>
+      </div>
+      <button class="btn" id="addAppBtn">+ إضافة تطبيق</button>
+    </div>
+
+    <div class="stat-grid" id="stats">
+      <div class="card stat"><div class="lbl">التطبيقات</div><div class="val" id="stApps">0</div></div>
+      <div class="card stat"><div class="lbl">مرات الظهور</div><div class="val" id="stImp">0</div><div class="delta">إجمالي كل التطبيقات</div></div>
+      <div class="card stat"><div class="lbl">النقرات</div><div class="val" id="stClk">0</div><div class="delta" id="stCtr">CTR —</div></div>
+      <div class="card stat"><div class="lbl">مستحقاتك</div><div class="val" id="stEarn">0</div><div class="delta" id="stEarnPend">—</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:22px">
+      <div class="card-head">
+        <h3>آخر 14 يوم</h3>
+        <div class="row small muted"><span style="display:inline-block;width:10px;height:10px;background:var(--brand);border-radius:3px"></span> ظهور
+          <span style="display:inline-block;width:10px;height:10px;background:var(--mint);border-radius:3px;margin-inline-start:10px"></span> نقرات</div>
+      </div>
+      <div class="card-pad"><div class="bars" id="chart"></div></div>
+    </div>
+
+    <div id="appsArea">
+      <div class="empty"><div class="big">▦</div><p>بنجهّز حاجاتك...</p></div>
+    </div>
+  </main>
+</div>
+
+<script src="/js/ui.js"></script>
+<script>
+const PLATFORMS = {
+  web: 'موقع / ويب', react: 'React / Next.js', unity: 'Unity (C#)', android: 'Android',
+  flutter: 'Flutter', reactnative: 'React Native', python: 'Python', php: 'PHP', other: 'منصة تانية',
+};
+let apps = [];
+
+async function boot() {
+  const user = await DMP.requireUser('publisher');
+  if (!user) return;
+  document.getElementById('userName').textContent = user.name;
+  document.getElementById('userEmail').textContent = user.email;
+  document.getElementById('avatar').textContent = DMP.initials(user.name);
+  await refresh();
+}
+
+async function refresh() {
+  const [ov, list] = await Promise.all([DMP.api('/api/publisher/overview'), DMP.api('/api/apps')]);
+  apps = list.apps;
+  const t = ov.totals;
+  document.getElementById('stApps').textContent = DMP.fmt(t.apps);
+  document.getElementById('stImp').textContent = DMP.fmt(t.impressions);
+  document.getElementById('stClk').textContent = DMP.fmt(t.clicks);
+  document.getElementById('stCtr').textContent = 'CTR ' + t.ctr + '%';
+  document.getElementById('stEarn').textContent = DMP.egp(t.earnings);
+  document.getElementById('stEarnPend').textContent = 'منها ' + DMP.egp(t.earnings_pending) + ' لسه مستلمة';
+  document.getElementById('chart').innerHTML = ov.series.length
+    ? DMP.bars(ov.series)
+    : '<p class="small muted">مفيش بيانات لسه — أول ما حملة تتوزع على تطبيقك وتشتغل، الأرقام هتظهر هنا.</p>';
+  renderApps();
+}
+
+function renderApps() {
+  const area = document.getElementById('appsArea');
+  if (!apps.length) {
+    area.innerHTML = `<div class="card empty">
+      <div class="big">＋</div>
+      <h4>لسه مفيش تطبيقات</h4>
+      <p>ضيف أول تطبيق أو لعبة، وهنولّد لك مفتاح API وسطر كود جاهز للتركيب. بعدها الإدارة بتوزّع الحملات على تطبيقك.</p>
+      <button class="btn" onclick="openAdd()">إضافة أول تطبيق</button>
+    </div>`;
+    return;
+  }
+  area.innerHTML = `<div class="apps-grid">${apps.map(a => `
+    <div class="card app-card">
+      <div class="top">
+        <div class="row" style="gap:12px">
+          <div class="app-ic">${DMP.esc(a.name.charAt(0))}</div>
+          <div>
+            <h3>${DMP.esc(a.name)}</h3>
+            <div class="tiny muted">${DMP.esc(PLATFORMS[a.platform] || a.platform)}</div>
+          </div>
+        </div>
+        ${a.status === 'active'
+          ? '<span class="badge badge-ok"><span class="dot"></span> شغال</span>'
+          : '<span class="badge badge-warn"><span class="dot"></span> موقوف</span>'}
+      </div>
+      <div class="keybox">
+        <code title="${DMP.esc(a.api_key)}">${DMP.esc(a.api_key)}</code>
+        <button class="icon-btn" title="نسخ المفتاح" onclick="DMP.copy('${a.api_key}', 'المفتاح')">⧉</button>
+      </div>
+      <div class="meta">
+        <span><b>${DMP.fmt(a.impressions)}</b> ظهور</span>
+        <span><b>${DMP.fmt(a.clicks)}</b> نقرة</span>
+        <span><b>${a.active_campaigns}</b> حملة</span>
+      </div>
+      <div class="row-between" style="border-top:1px solid var(--line-2);padding-top:12px">
+        <div>
+          <div class="tiny muted">مستحقات التطبيق</div>
+          <b style="font-size:15px">${DMP.egp(a.earnings)}</b>
+        </div>
+        <a class="btn btn-soft btn-sm" href="/client/app.html?id=${encodeURIComponent(a.id)}">إدارة التطبيق</a>
+      </div>
+    </div>`).join('')}</div>`;
+}
+
+function openAdd() {
+  const m = DMP.modal({
+    body: `
+      <div class="modal-head"><h3>إضافة تطبيق</h3><button class="close-x" data-close>✕</button></div>
+      <form id="addForm">
+        <div class="modal-body">
+          <div class="field">
+            <label for="appName">اسم التطبيق أو اللعبة</label>
+            <input class="input" id="appName" placeholder="مثال: سمسار لعيبة" required>
+          </div>
+          <div class="field">
+            <label for="appPlatform">المنصة</label>
+            <select class="select" id="appPlatform">
+              ${Object.entries(PLATFORMS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
+            </select>
+          </div>
+          <div class="grid-2" style="gap:14px">
+            <div class="field">
+              <label for="appPkg">معرّف الحزمة / الدومين <span class="muted tiny">(اختياري)</span></label>
+              <input class="input" id="appPkg" placeholder="com.example.game" dir="ltr" style="text-align:left">
+            </div>
+            <div class="field">
+              <label for="appSite">لينك التطبيق <span class="muted tiny">(اختياري)</span></label>
+              <input class="input" id="appSite" placeholder="https://..." dir="ltr" style="text-align:left">
+            </div>
+          </div>
+          <p class="small muted">بعد الإضافة هنولّد لك مفتاح API خاص بالتطبيق ده، وتقدر تعمل مفتاح جديد في أي وقت.</p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" type="submit" id="addSubmit">إضافة التطبيق</button>
+          <button class="btn btn-ghost" type="button" data-close>إلغاء</button>
+        </div>
+      </form>`,
+  });
+  m.querySelector('#addForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = m.querySelector('#addSubmit');
+    btn.disabled = true;
+    btn.textContent = 'بنضيف...';
+    try {
+      const d = await DMP.api('/api/apps', {
+        body: {
+          name: m.querySelector('#appName').value,
+          platform: m.querySelector('#appPlatform').value,
+          package_id: m.querySelector('#appPkg').value,
+          website: m.querySelector('#appSite').value,
+        },
+      });
+      m.remove();
+      DMP.toast('التطبيق اتضاف، ومفتاحه جاهز', 'ok');
+      location.href = '/client/app.html?id=' + encodeURIComponent(d.app.id) + '&new=1';
+    } catch (err) {
+      DMP.toast(err.message, 'err');
+      btn.disabled = false;
+      btn.textContent = 'إضافة التطبيق';
+    }
+  });
+}
+
+document.getElementById('addAppBtn').addEventListener('click', openAdd);
+boot();
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+# اعتماديات
+node_modules/
+
+# أسرار وإعدادات محلية (على السيرفر بتتحط في Environment Variables)
+.env
+.env.local
+.env.*.local
+
+# قاعدة البيانات والملفات المرفوعة (بتتولد وقت التشغيل)
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# نسخ الديمو الستاتيك (مش جزء من السيرفر)
+static-demo/
+static-demo.zip
+
+# سجلات وأدوات النظام
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

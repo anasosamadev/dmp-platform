@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>دخول — مصمم يبقى مبرمج</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%235b4bff'/><text x='16' y='22' font-size='14' font-family='monospace' fill='white' text-anchor='middle'>&lt;/&gt;</text></svg>">
+</head>
+<body>
+<div class="auth-wrap">
+  <aside class="auth-side">
+    <a class="logo logo-light" href="/">
+      <span class="logo-mark"><span>&lt;/&gt;</span></span>
+      مصمم يبقى مبرمج
+    </a>
+    <div>
+      <h2>أهلاً بيك تاني 👋</h2>
+      <ul>
+        <li><b>✓</b> لوحة صاحب التطبيق: الكود، الأرقام، والمستحقات.</li>
+        <li><b>✓</b> لوحة المعلن: الحملات وحالتها ونتايجها.</li>
+        <li><b>✓</b> لوحة الإدارة: مراجعة الحملات وتوزيعها.</li>
+      </ul>
+    </div>
+    <p class="small" style="color:#7d86a6">النسخة 1.0 — مجانية بالكامل أثناء التجربة.</p>
+  </aside>
+
+  <main class="auth-main">
+    <div class="auth-card">
+      <h1>تسجيل الدخول</h1>
+      <p class="sub">ادخل على لوحتك — هنعرف نوع حسابك لوحدنا.</p>
+
+      <form id="loginForm" novalidate>
+        <div class="field">
+          <label for="email">الإيميل</label>
+          <input class="input" id="email" type="email" autocomplete="email" placeholder="you@example.com" required dir="ltr" style="text-align:left">
+        </div>
+        <div class="field">
+          <label for="password">الباسورد</label>
+          <input class="input" id="password" type="password" autocomplete="current-password" placeholder="••••••••" required>
+        </div>
+        <div id="err" class="hidden" style="background:var(--danger-soft);color:var(--danger);padding:10px 14px;border-radius:10px;font-size:13.5px;margin-bottom:14px"></div>
+        <button class="btn btn-block" id="submitBtn" type="submit">دخول</button>
+      </form>
+
+      <p class="auth-foot">معندكش حساب؟ <a href="/client/register.html">صاحب تطبيق</a> · <a href="/client/register-advertiser.html">معلن</a></p>
+    </div>
+  </main>
+</div>
+<script src="/js/ui.js"></script>
+<script>
+const form = document.getElementById('loginForm');
+const errBox = document.getElementById('err');
+const btn = document.getElementById('submitBtn');
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  errBox.classList.add('hidden');
+  btn.disabled = true;
+  btn.textContent = 'بندخل...';
+  try {
+    const d = await DMP.api('/api/auth/login', {
+      body: {
+        email: document.getElementById('email').value,
+        password: document.getElementById('password').value,
+      },
+    });
+    const next = new URLSearchParams(location.search).get('next');
+    location.replace(next || DMP.homeFor(d.user.role));
+  } catch (err) {
+    errBox.textContent = err.message || 'حصل خطأ، جرب تاني.';
+    errBox.classList.remove('hidden');
+    btn.disabled = false;
+    btn.textContent = 'دخول';
+  }
+});
+</script>
+</body>
+</html>

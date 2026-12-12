@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>بوابة الإدارة — مصمم يبقى مبرمج</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body style="background:#0b1020">
+<div class="wrap wrap-sm" style="padding-top:90px;text-align:center">
+  <p class="muted">بندخّلك على لوحة الإدارة...</p>
+</div>
+<script src="/js/ui.js"></script>
+<script>
+(async () => {
+  try { await DMP.api('/api/admin/auto-login'); } catch {}
+  const u = await DMP.loadMe();
+  if (u && u.role === 'admin' && DMP.state.scope === 'admin') location.replace('/admin/dashboard.html');
+  else location.replace('/admin/login.html');
+})();
+</script>
+</body>
+</html>
