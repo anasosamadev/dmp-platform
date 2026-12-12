@@ -12,11 +12,14 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { unzip, zip } = require('./zip');
+const installer = require('./installer');
 const {
   db,
   ROOT,
   PLATFORM_SHARE_PERCENT,
   UPLOAD_DIR,
+  DATA_DIR,
   DB_PATH,
   PLACEMENTS,
   PLATFORMS,
@@ -148,6 +151,8 @@ function baseUrl(req) {
   const proto = req.headers['x-forwarded-proto'] || 'http';
   return `${proto}://${req.headers.host || 'localhost:' + PORT}`;
 }
+
+const baseUrlOf = (req) => baseUrl(req);
 
 function clientIp(req) {
   const xf = req.headers['x-forwarded-for'];
@@ -971,6 +976,209 @@ POST('/api/notifications/read', async ({ res, user, body }) => {
   sendJSON(res, 200, { ok: true });
 });
 
+/* ------------------------------------------------------------------ */
+/* التركيب التلقائي لكود الإعلانات                                      */
+/* ------------------------------------------------------------------ */
+const INSTALL_DIR = path.join(DATA_DIR, 'installs');
+fs.mkdirSync(INSTALL_DIR, { recursive: true });
+const MAX_INSTALL_BYTES = 8 * 1024 * 1024;
+
+function pickMainHtml(names) {
+  const lower = names.map((n) => n.toLowerCase());
+  const idx = (re) => lower.findIndex((n) => re.test(n));
+  let i = idx(/(^|\/)index\.html?$/);
+  if (i < 0) i = idx(/(^|\/)main\.html?$/);
+  if (i < 0) i = idx(/\.html?$/);
+  return i;
+}
+
+POST('/api/install', async ({ req, res, user, body }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  const game = db.prepare('SELECT * FROM games WHERE id = ? AND user_id = ?').get(String(body.game_id || ''), user.id);
+  if (!game) return sendJSON(res, 404, { error: 'game_not_found', message: 'اختار لعبة من ألعابك.' });
+  const placement = String(body.placement || 'banner');
+  if (!placementByKey(placement)) return sendJSON(res, 400, { error: 'placement_invalid', message: 'الموضع مش معروف.' });
+  const mode = body.mode === 'all' ? 'all' : 'main';
+  const filename = String(body.filename || '').trim() || 'game.html';
+  const raw = String(body.data || '');
+  if (!raw) return sendJSON(res, 400, { error: 'file_missing', message: 'ارفع ملف اللعبة الأول (HTML أو ZIP).' });
+
+  let buf;
+  try { buf = Buffer.from(raw, 'base64'); } catch { return sendJSON(res, 400, { error: 'file_invalid', message: 'الملف مش مقروء.' }); }
+  if (!buf.length) return sendJSON(res, 400, { error: 'file_empty', message: 'الملف فاضي.' });
+  if (buf.length > MAX_INSTALL_BYTES)
+    return sendJSON(res, 413, { error: 'file_too_large', message: 'أقصى حجم 8 ميجا.' });
+
+  const isZip = /\.zip$/i.test(filename) || (buf[0] === 0x50 && buf[1] === 0x4b);
+  const isHtml = installer.isHtmlName(filename) || (!isZip && /<html|<body|<!doctype/i.test(buf.slice(0, 4096).toString('utf8')));
+  if (!isZip && !isHtml)
+    return sendJSON(res, 400, {
+      error: 'unsupported_file',
+      message: 'الملف لازم يكون صفحة HTML (.html/.htm) أو ملف ZIP فيه صفحات اللعبة.',
+    });
+
+  const id = uid('inst_');
+  const dir = path.join(INSTALL_DIR, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const baseUrl = baseUrlOf(req);
+  const opts = { baseUrl, apiKey: game.api_key, placement };
+
+  let report = { files: [], changes: [], diff: [], injected: 0, total: 0 };
+  let resultName;
+  let resultBuf;
+  let originalName;
+  let originalBuf = buf;
+
+  try {
+    if (!isZip) {
+      const html = buf.toString('utf8');
+      const info = installer.analyze(html);
+      if (!info.isHtml)
+        return sendJSON(res, 400, { error: 'not_html', message: 'الملف مش صفحة HTML واضحة (مفيش <html> ولا <body>).' });
+      const out = installer.injectIntoHtml(html, opts);
+      report.files.push({ name: filename, changes: out.changes, injected: true });
+      report.changes = out.changes;
+      report.diff = installer.diffLines(html, out.html);
+      report.injected = 1;
+      report.total = 1;
+      resultBuf = Buffer.from(out.html, 'utf8');
+      resultName = filename.replace(/\.html?$/i, '') + '-with-ads.html';
+      originalName = filename;
+    } else {
+      const files = unzip(buf);
+      const htmlNames = files.filter((f) => installer.isHtmlName(f.name)).map((f) => f.name);
+      if (!htmlNames.length)
+        return sendJSON(res, 400, {
+          error: 'no_html_in_zip',
+          message: 'مفيش صفحات HTML جوه الـZIP. لازم الملف يكون فيه صفحة اللعبة (.html).',
+        });
+      const mainIdx = pickMainHtml(htmlNames);
+      const targets = mode === 'all' ? htmlNames : [htmlNames[mainIdx < 0 ? 0 : mainIdx]];
+      const outFiles = [];
+      for (const f of files) {
+        if (targets.includes(f.name)) {
+          const html = f.data.toString('utf8');
+          const out = installer.injectIntoHtml(html, opts);
+          outFiles.push({ name: f.name, data: Buffer.from(out.html, 'utf8') });
+          report.files.push({ name: f.name, changes: out.changes, injected: true });
+          report.injected++;
+          if (f.name === targets[0]) {
+            report.changes = out.changes;
+            report.diff = installer.diffLines(html, out.html);
+          }
+        } else {
+          outFiles.push({ name: f.name, data: f.data });
+        }
+      }
+      report.total = htmlNames.length;
+      resultBuf = zip(outFiles);
+      resultName = filename.replace(/\.zip$/i, '') + '-with-ads.zip';
+      originalName = filename;
+    }
+  } catch (e) {
+    db.prepare(
+      `INSERT INTO install_jobs (id, user_id, game_id, filename, kind, placement, mode, status, files_count, injected_count, changes_json, diff_json, created_at)
+       VALUES (?,?,?,?,?,?,?, 'failed', 0, 0, ?, ?, ?)`
+    ).run(id, user.id, game.id, filename, isZip ? 'zip' : 'html', placement, mode, JSON.stringify([String(e.message || e)]), '[]', nowISO());
+    return sendJSON(res, 400, { error: 'install_failed', message: 'التركيب فشل: ' + (e.message || 'ملف غير مدعوم') });
+  }
+
+  const originalPath = path.join(dir, originalName);
+  const resultPath = path.join(dir, resultName);
+  fs.writeFileSync(originalPath, originalBuf);
+  fs.writeFileSync(resultPath, resultBuf);
+
+  db.prepare(
+    `INSERT INTO install_jobs (id, user_id, game_id, filename, kind, placement, mode, status, files_count, injected_count, changes_json, diff_json, original_path, result_path, created_at)
+     VALUES (?,?,?,?,?,?,?, 'done', ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id, user.id, game.id, filename, isZip ? 'zip' : 'html', placement, mode,
+    report.total, report.injected, JSON.stringify(report.changes), JSON.stringify(report.diff),
+    originalPath, resultPath, nowISO()
+  );
+
+  sendJSON(res, 200, {
+    ok: true,
+    job: installJobView(db.prepare('SELECT * FROM install_jobs WHERE id = ?').get(id), false),
+    game: { id: game.id, name: game.name, status: game.status },
+    result_name: resultName,
+    download: '/api/install/jobs/' + id + '/download',
+    original: '/api/install/jobs/' + id + '/original',
+    diff: report.diff,
+    changes: report.changes,
+    files: report.files,
+  });
+});
+
+function installJobView(row, withDiff) {
+  if (!row) return null;
+  const game = db.prepare('SELECT name FROM games WHERE id = ?').get(row.game_id);
+  return {
+    id: row.id,
+    game_id: row.game_id,
+    game_name: game ? game.name : null,
+    filename: row.filename,
+    kind: row.kind,
+    placement: row.placement,
+    mode: row.mode,
+    status: row.status,
+    files_count: row.files_count,
+    injected_count: row.injected_count,
+    changes: JSON.parse(row.changes_json || '[]'),
+    diff: withDiff ? JSON.parse(row.diff_json || '[]') : undefined,
+    created_at: row.created_at,
+    download: row.status === 'failed' ? null : '/api/install/jobs/' + row.id + '/download',
+    original: row.original_path ? '/api/install/jobs/' + row.id + '/original' : null,
+  };
+}
+
+GET('/api/install/jobs', async ({ res, user }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  const rows = db.prepare('SELECT * FROM install_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50').all(user.id);
+  sendJSON(res, 200, { ok: true, jobs: rows.map((r) => installJobView(r, false)) });
+});
+
+GET('/api/install/jobs/:id', async ({ res, user, params }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  const row = db.prepare('SELECT * FROM install_jobs WHERE id = ? AND user_id = ?').get(params.id, user.id);
+  if (!row) return sendJSON(res, 404, { error: 'not_found' });
+  sendJSON(res, 200, { ok: true, job: installJobView(row, true) });
+});
+
+function sendJobFile(res, row, which) {
+  const p = which === 'original' ? row.original_path : row.result_path;
+  if (!p || !fs.existsSync(p)) return sendJSON(res, 404, { error: 'file_missing', message: 'الملف مش موجود على السيرفر.' });
+  const name = path.basename(p);
+  const type = /\.zip$/i.test(name) ? 'application/zip' : 'text/html; charset=utf-8';
+  send(res, 200, fs.readFileSync(p), {
+    'Content-Type': type,
+    'Content-Disposition': 'attachment; filename="' + encodeURIComponent(name) + '"',
+    'Cache-Control': 'no-store',
+  });
+}
+
+GET('/api/install/jobs/:id/download', async ({ res, user, params }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  const row = db.prepare('SELECT * FROM install_jobs WHERE id = ? AND user_id = ?').get(params.id, user.id);
+  if (!row) return sendJSON(res, 404, { error: 'not_found' });
+  sendJobFile(res, row, 'result');
+});
+
+GET('/api/install/jobs/:id/original', async ({ res, user, params }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  const row = db.prepare('SELECT * FROM install_jobs WHERE id = ? AND user_id = ?').get(params.id, user.id);
+  if (!row) return sendJSON(res, 404, { error: 'not_found' });
+  sendJobFile(res, row, 'original');
+});
+
+POST('/api/install/jobs/:id/rollback', async ({ res, user, params }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  const row = db.prepare('SELECT * FROM install_jobs WHERE id = ? AND user_id = ?').get(params.id, user.id);
+  if (!row) return sendJSON(res, 404, { error: 'not_found' });
+  db.prepare("UPDATE install_jobs SET status = 'rolled_back' WHERE id = ?").run(row.id);
+  sendJSON(res, 200, { ok: true, original: '/api/install/jobs/' + row.id + '/original' });
+});
+
 GET('/api/admin/overview', async ({ res, user }) => {
   if (!requireRole(res, user, 'admin')) return;
   const today = new Date().toISOString().slice(0, 10);
@@ -1771,6 +1979,18 @@ const server = http.createServer(async (req, res) => {
     return send(res, 400, 'bad request');
   }
   const pathname = decodeURIComponent(url.pathname);
+
+  // CORS للـAPI العام: كود الإعلان بيتحمل من أي لعبة على أي دومين
+  if (pathname.startsWith('/api/v1/')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      return res.end();
+    }
+  }
 
   // فحص صحة الخدمة (Render Health Check)
   if (pathname === '/healthz') {

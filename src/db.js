@@ -291,6 +291,27 @@ CREATE INDEX IF NOT EXISTS idx_ledger_pub      ON earnings_ledger (publisher_id,
 CREATE INDEX IF NOT EXISTS idx_ledger_game     ON earnings_ledger (game_id, status);
 CREATE INDEX IF NOT EXISTS idx_notif_user      ON notifications (user_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_paylog_request  ON payment_log (request_id, created_at);
+-- عمليات التركيب التلقائي لكود الإعلانات
+CREATE TABLE IF NOT EXISTS install_jobs (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  game_id        TEXT NOT NULL,
+  filename       TEXT NOT NULL,
+  kind           TEXT NOT NULL,           -- html | zip
+  placement      TEXT NOT NULL,
+  mode           TEXT NOT NULL,           -- main | all
+  status         TEXT NOT NULL DEFAULT 'done',  -- done | rolled_back | failed
+  files_count    INTEGER NOT NULL DEFAULT 0,
+  injected_count INTEGER NOT NULL DEFAULT 0,
+  changes_json   TEXT,
+  diff_json      TEXT,
+  original_path  TEXT,
+  result_path    TEXT,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_install_user ON install_jobs (user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_install_game ON install_jobs (game_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_exp    ON sessions (expires_at);
 `);
 

@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تركيب تلقائي — مصمم يبقى مبرمج</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%235b4bff'/><text x='16' y='22' font-size='14' font-family='monospace' fill='white' text-anchor='middle'>&lt;/&gt;</text></svg>">
+<style>
+  .drop { border: 2px dashed var(--line); border-radius: 14px; padding: 26px; text-align: center; cursor: pointer; transition: .15s; background: var(--surface-2); }
+  .drop.hot { border-color: var(--brand); background: rgba(91,75,255,.06); }
+  .diff { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; direction: ltr; text-align: left; font-family: var(--mono); font-size: 12.4px; }
+  .diff div { padding: 1px 10px; white-space: pre-wrap; word-break: break-word; }
+  .diff .add { background: #e9f9f1; color: #0d6b45; }
+  .diff .del { background: #fdecea; color: #a12d1f; }
+  .diff .info { background: #f4f5fb; color: #6b7185; font-style: italic; }
+  .diff .same { color: #4a5068; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="side">
+    <a class="logo" href="/"><span class="logo-mark"><span>&lt;/&gt;</span></span> مصمم يبقى مبرمج</a>
+    <div class="tiny muted" style="padding:0 12px 10px;font-weight:700">لوحة صاحب اللعبة</div>
+    <a class="side-link" href="/client/dashboard.html"><span class="ic">▦</span> <span>ألعابي</span></a>
+    <a class="side-link active" href="/client/install.html"><span class="ic">⚙</span> <span>تركيب تلقائي</span></a>
+    <a class="side-link" href="/#code"><span class="ic">⌘</span> <span>مكتبات التركيب</span></a>
+    <div class="side-foot">
+      <div class="side-user">
+        <div class="avatar" id="avatar">؟</div>
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:13.5px" id="userName">—</div>
+          <div class="tiny muted" id="userEmail">—</div>
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px" onclick="DMP.logout()">خروج</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="page-head">
+      <div>
+        <h1>تركيب تلقائي لكود الإعلانات</h1>
+        <p>ارفع ملف لعبتك (صفحة HTML أو ملف ZIP)، والمنصة تحط كود الإعلان في المكان الصح وتنزّلك الملف جاهز.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:18px">
+      <div class="card-head"><h3>1) بيانات التركيب</h3></div>
+      <div class="card-pad">
+        <div class="row" style="gap:12px;flex-wrap:wrap">
+          <div class="field" style="flex:1;min-width:220px"><label>اللعبة</label>
+            <select class="select" id="gameSel"></select></div>
+          <div class="field" style="flex:1;min-width:200px"><label>الموضع الإعلاني</label>
+            <select class="select" id="placeSel"></select></div>
+          <div class="field" style="flex:1;min-width:220px"><label>لو الملف ZIP فيه أكتر من صفحة</label>
+            <select class="select" id="modeSel">
+              <option value="main">الملف الرئيسي بس (index / main)</option>
+              <option value="all">كل صفحات HTML</option>
+            </select></div>
+        </div>
+
+        <div class="field">
+          <label>ملف اللعبة</label>
+          <div class="drop" id="drop">
+            <div class="big" style="font-size:26px">⬆</div>
+            <div style="font-weight:700;margin-top:6px">اسحب الملف هنا أو اضغط للاختيار</div>
+            <div class="tiny muted" style="margin-top:4px">.html / .htm / .zip — أقصى حجم 8 ميجا</div>
+            <div id="fileName" class="small" style="margin-top:10px;color:var(--brand);font-weight:700"></div>
+          </div>
+          <input type="file" id="fileInput" accept=".html,.htm,.zip" style="display:none">
+        </div>
+
+        <button class="btn" id="installBtn">ركّب الكود</button>
+        <span class="tiny muted" style="margin-inline-start:10px">الكود بيتحط قبل <span class="mono">&lt;/body&gt;</span>، وبيتصلّح أي وسم <span class="mono">&lt;script&gt;</span> ناقص.</span>
+      </div>
+    </div>
+
+    <div id="resultArea"></div>
+
+    <div class="card">
+      <div class="card-head"><h3>سجل عمليات التركيب</h3></div>
+      <div class="card-pad"><div class="table-wrap"><table id="jobsTable"></table></div></div>
+    </div>
+  </main>
+</div>
+
+<script src="/js/ui.js"></script>
+<script>
+let META = { placements: [] };
+let GAMES = [];
+let FILE = null;
+
+function labelOf(list, k) { const x = (list || []).find((i) => i.key === k); return x ? x.label : (k || '—'); }
+
+async function boot() {
+  const user = await DMP.requireUser('publisher');
+  if (!user) return;
+  document.getElementById('userName').textContent = user.name;
+  document.getElementById('userEmail').textContent = user.email;
+  document.getElementById('avatar').textContent = DMP.initials(user.name);
+  META = await DMP.api('/api/meta');
+  const g = await DMP.api('/api/games');
+  GAMES = g.games || [];
+  document.getElementById('gameSel').innerHTML = GAMES.length
+    ? GAMES.map((x) => `<option value="${x.id}">${DMP.esc(x.name)}${x.status === 'active' ? '' : ' (بانتظار التفعيل)'}</option>`).join('')
+    : '<option value="">ضيف لعبة الأول من «ألعابي»</option>';
+  document.getElementById('placeSel').innerHTML = META.placements.map((p) => `<option value="${p.key}">${DMP.esc(p.label)}</option>`).join('');
+  loadJobs();
+}
+
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('fileInput');
+drop.addEventListener('click', () => fileInput.click());
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('hot'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('hot'));
+drop.addEventListener('drop', (e) => {
+  e.preventDefault(); drop.classList.remove('hot');
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) setFile(fileInput.files[0]); });
+
+function setFile(f) {
+  FILE = f;
+  const kb = Math.round(f.size / 1024);
+  document.getElementById('fileName').textContent = f.name + ' — ' + kb + ' كيلو';
+}
+
+document.getElementById('installBtn').addEventListener('click', async () => {
+  const gameId = document.getElementById('gameSel').value;
+  if (!gameId) return DMP.toast('ضيف لعبة الأول من «ألعابي»', 'danger');
+  if (!FILE) return DMP.toast('ارفع ملف اللعبة الأول', 'danger');
+  const btn = document.getElementById('installBtn');
+  btn.disabled = true;
+  btn.textContent = 'بشتغل...';
+  try {
+    const data = await readBase64(FILE);
+    const r = await DMP.api('/api/install', {
+      body: {
+        game_id: gameId,
+        filename: FILE.name,
+        placement: document.getElementById('placeSel').value,
+        mode: document.getElementById('modeSel').value,
+        data,
+      },
+    });
+    showResult(r);
+    DMP.toast('تم التركيب — الملف جاهز للتنزيل', 'ok');
+    loadJobs();
+  } catch (e) {
+    DMP.toast(e.message, 'danger');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'ركّب الكود';
+  }
+});
+
+function readBase64(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(',')[1]);
+    fr.onerror = () => reject(new Error('مش قادر أقرا الملف'));
+    fr.readAsDataURL(file);
+  });
+}
+
+function showResult(r) {
+  const changes = (r.changes || []).map((c) => `<li>${DMP.esc(c)}</li>`).join('');
+  const diff = (r.diff || []).map((d) => `<div class="${d.t}">${d.t === 'add' ? '+ ' : d.t === 'del' ? '- ' : ''}${DMP.esc(d.s)}</div>`).join('');
+  const files = (r.files || []).map((f) => `<li><span class="mono tiny">${DMP.esc(f.name)}</span> — ${DMP.esc((f.changes || [])[0] || '')}</li>`).join('');
+  document.getElementById('resultArea').innerHTML = `
+    <div class="card" style="margin-bottom:18px">
+      <div class="card-head"><h3>2) نتيجة التركيب</h3>
+        <div class="row" style="gap:8px">
+          <a class="btn btn-sm" href="${r.download}">تنزيل الملف الجاهز</a>
+          <a class="btn btn-sm btn-ghost" href="${r.original}">تنزيل النسخة الأصلية</a>
+        </div></div>
+      <div class="card-pad">
+        <div class="row row-between" style="margin-bottom:10px">
+          <b>${DMP.esc(r.result_name)}</b>
+          <span class="tiny muted">${r.files.length} ملف · ${r.changes.length} تغيير</span>
+        </div>
+        <ul class="small" style="margin:0 0 14px;padding-inline-start:18px">${changes || '<li>مفيش تغييرات</li>'}</ul>
+        ${files ? `<div class="tiny muted" style="margin-bottom:6px">الملفات اللي اتعدّلت:</div><ul class="small" style="margin:0 0 14px;padding-inline-start:18px">${files}</ul>` : ''}
+        <div class="tiny muted" style="margin-bottom:6px">الفرق (قبل / بعد):</div>
+        <div class="diff">${diff}</div>
+      </div>
+    </div>`;
+}
+
+async function loadJobs() {
+  const d = await DMP.api('/api/install/jobs');
+  const jobs = d.jobs || [];
+  const t = document.getElementById('jobsTable');
+  if (!jobs.length) { t.innerHTML = '<tbody><tr><td class="muted">لسه مفيش عمليات تركيب.</td></tr></tbody>'; return; }
+  t.innerHTML = '<thead><tr><th>الملف</th><th>اللعبة</th><th>النوع</th><th>الموضع</th><th>التغييرات</th><th>التاريخ</th><th>الحالة</th><th></th></tr></thead><tbody>' +
+    jobs.map((j) => `<tr>
+      <td class="mono tiny">${DMP.esc(j.filename)}</td>
+      <td class="tiny">${DMP.esc(j.game_name || '')}</td>
+      <td class="tiny">${j.kind === 'zip' ? 'ZIP' : 'HTML'}</td>
+      <td class="tiny">${DMP.esc(labelOf(META.placements, j.placement))}</td>
+      <td class="tiny">${j.injected_count} / ${j.files_count}</td>
+      <td class="tiny">${new Date(j.created_at).toLocaleString('ar-EG')}</td>
+      <td>${j.status === 'done' ? '<span class="badge badge-ok">تم</span>' : j.status === 'rolled_back' ? '<span class="badge">اتسترجع</span>' : '<span class="badge badge-danger">فشل</span>'}</td>
+      <td class="row" style="gap:4px">
+        ${j.download ? `<a class="btn btn-sm btn-ghost" href="${j.download}">تنزيل</a>` : ''}
+        ${j.original ? `<a class="btn btn-sm btn-ghost" href="${j.original}">الأصلي</a>` : ''}
+      </td></tr>`).join('') + '</tbody>';
+}
+
+boot();
+</script>
+</body>
+</html>
