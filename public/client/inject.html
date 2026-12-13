@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>حقن كود الإعلان — مصمم يبقى مبرمج</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%235b4bff'/><text x='16' y='22' font-size='14' font-family='monospace' fill='white' text-anchor='middle'>&lt;/&gt;</text></svg>">
+<style>
+  .code-area { width:100%; min-height:260px; max-height:60vh; direction:ltr; text-align:left; font-family:var(--mono); font-size:12.6px; line-height:1.6; padding:12px; border:1px solid var(--line); border-radius:12px; background:var(--surface-2); color:var(--ink); resize:vertical; }
+  .code-area:focus { outline:2px solid var(--brand); outline-offset:1px; }
+  .code-view { width:100%; height:340px; direction:ltr; text-align:left; font-family:var(--mono); font-size:12.4px; line-height:1.6; padding:12px; border:1px solid var(--line); border-radius:12px; background:#0e1120; color:#dfe3f5; }
+  .diff { max-height:340px; overflow:auto; border:1px solid var(--line); border-radius:12px; direction:ltr; text-align:left; font-family:var(--mono); font-size:12.2px; }
+  .diff div { padding:1px 10px; white-space:pre-wrap; word-break:break-word; }
+  .diff .add { background:#e9f9f1; color:#0d6b45; }
+  .diff .del { background:#fdecea; color:#a12d1f; }
+  .diff .info { background:#f4f5fb; color:#6b7185; font-style:italic; }
+  .diff .same { color:#4a5068; }
+  .check { display:flex; gap:8px; align-items:flex-start; padding:7px 0; border-bottom:1px dashed var(--line); font-size:13.5px; }
+  .check:last-child { border-bottom:0; }
+  .check .ic { flex:none; font-weight:800; }
+  .check.ok .ic { color:#0d6b45; }
+  .check.bad .ic { color:#c0392b; }
+  .banner-ok { border:1px solid #b8e6cf; background:#f1fbf6; border-radius:14px; padding:14px 16px; }
+  .banner-bad { border:1px solid #f3c9c2; background:#fdf3f1; border-radius:14px; padding:14px 16px; }
+  .keybox { display:flex; gap:8px; align-items:center; flex-wrap:wrap; direction:ltr; font-family:var(--mono); font-size:12.6px; background:var(--surface-2); border:1px solid var(--line); border-radius:10px; padding:9px 12px; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; }
+  .step-num { display:inline-flex; width:26px; height:26px; border-radius:9px; background:var(--brand); color:#fff; font-weight:800; align-items:center; justify-content:center; font-size:13px; margin-inline-end:8px; }
+  .spinner { width:16px; height:16px; border:2px solid rgba(255,255,255,.45); border-top-color:#fff; border-radius:50%; display:inline-block; animation:spin .7s linear infinite; vertical-align:-3px; margin-inline-end:8px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (max-width:720px) {
+    .code-area { min-height:200px; font-size:12px; }
+    .code-view { height:260px; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="side">
+    <a class="logo" href="/"><span class="logo-mark"><span>&lt;/&gt;</span></span> مصمم يبقى مبرمج</a>
+    <div class="tiny muted" style="padding:0 12px 10px;font-weight:700">لوحة صاحب اللعبة</div>
+    <a class="side-link" href="/client/dashboard.html"><span class="ic">▦</span> <span>ألعابي</span></a>
+    <a class="side-link active" href="/client/inject.html"><span class="ic">✨</span> <span>حقن الكود بالذكاء الاصطناعي</span></a>
+    <a class="side-link" href="/client/install.html"><span class="ic">⚙</span> <span>تركيب ملف كامل</span></a>
+    <a class="side-link" href="/#code"><span class="ic">⌘</span> <span>مكتبات التركيب</span></a>
+    <div class="side-foot">
+      <div class="side-user">
+        <div class="avatar" id="avatar">؟</div>
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:13.5px" id="userName">—</div>
+          <div class="tiny muted" id="userEmail">—</div>
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px" onclick="DMP.logout()">خروج</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="page-head">
+      <div>
+        <h1>حقن كود الإعلان في لعبتك</h1>
+        <p>الصق كود لعبتك كامل. النظام يحلله ويحدد أفضل مكان لكود الإعلان، يحقنه، ويتحقق آليًا إن كودك القديم زي ما هو — وبعدين تاخد الكود المعدل جاهز.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3><span class="step-num">1</span>اختار اللعبة والموضع</h3></div>
+      <div class="card-pad">
+        <div class="row" style="gap:12px;flex-wrap:wrap">
+          <div class="field" style="flex:1;min-width:220px">
+            <label>اللعبة</label>
+            <select class="select" id="gameSel"></select>
+          </div>
+          <div class="field" style="flex:1;min-width:200px">
+            <label>الموضع الإعلاني</label>
+            <select class="select" id="placeSel"></select>
+          </div>
+        </div>
+        <div class="tiny muted" id="keyLine" style="margin-top:4px">مفتاح اللعبة: —</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head">
+        <h3><span class="step-num">2</span>الصق كود لعبتك</h3>
+        <div class="tiny muted" id="codeInfo">0 حرف</div>
+      </div>
+      <div class="card-pad">
+        <textarea class="code-area" id="codeInput" spellcheck="false" placeholder="الصق هنا كود اللعبة كامل (HTML أو JavaScript)..."></textarea>
+        <div class="row row-between" style="margin-top:10px;gap:10px;flex-wrap:wrap">
+          <div class="actions">
+            <button class="btn btn-ghost btn-sm" id="fileBtn">حمّل ملف اللعبة (.html/.js)</button>
+            <input type="file" id="fileInput" accept=".html,.htm,.js,.txt" style="display:none">
+            <button class="btn btn-ghost btn-sm" id="pasteBtn">الصق من الحافظة</button>
+            <button class="btn btn-ghost btn-sm" id="clearBtn">امسح</button>
+          </div>
+          <div class="tiny muted">الكود مش بيتخزن عند حد تاني — بيتحفظ عندك في سجل العمليات بس.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-pad">
+        <button class="btn btn-block" id="goBtn" style="min-height:46px">حلّل الكود وحقّن الإعلان</button>
+        <div class="tiny muted" id="goHint" style="margin-top:8px;text-align:center">بيشتغل مع HTML كامل، HTML ناقص، أو كود JavaScript بس.</div>
+      </div>
+    </div>
+
+    <div id="resultArea"></div>
+  </main>
+</div>
+
+<script src="/js/ui.js"></script>
+<script>
+let META = { placements: [] };
+let GAMES = [];
+let RESULT = null;
+
+async function boot() {
+  const user = await DMP.requireUser('publisher');
+  if (!user) return;
+  document.getElementById('userName').textContent = user.name;
+  document.getElementById('userEmail').textContent = user.email;
+  document.getElementById('avatar').textContent = DMP.initials(user.name);
+  try {
+    META = await DMP.api('/api/meta');
+  } catch (e) {}
+  const g = await DMP.api('/api/games');
+  GAMES = g.games || [];
+  const sel = document.getElementById('gameSel');
+  sel.innerHTML = GAMES.length
+    ? GAMES.map((x) => `<option value="${DMP.esc(x.id)}">${DMP.esc(x.name)}${x.status === 'active' ? '' : ' (بانتظار التفعيل)'}</option>`).join('')
+    : '<option value="">ضيف لعبة الأول من «ألعابي»</option>';
+  document.getElementById('placeSel').innerHTML = (META.placements || [])
+    .map((p) => `<option value="${DMP.esc(p.key)}">${DMP.esc(p.label)}</option>`).join('');
+  showKey();
+  sel.addEventListener('change', showKey);
+  updateCount();
+}
+
+function currentGame() {
+  return GAMES.find((g) => g.id === document.getElementById('gameSel').value) || null;
+}
+
+function showKey() {
+  const g = currentGame();
+  document.getElementById('keyLine').textContent = g
+    ? 'مفتاح اللعبة: ' + (g.api_key || '—') + ' — هيتحط في الكود تلقائيًا'
+    : 'مفتاح اللعبة: —';
+}
+
+const codeInput = document.getElementById('codeInput');
+function updateCount() {
+  const n = codeInput.value.length;
+  document.getElementById('codeInfo').textContent = n.toLocaleString('en-US') + ' حرف' + (n ? ' · ' + Math.round(n / 1024) + ' كيلو' : '');
+}
+codeInput.addEventListener('input', updateCount);
+
+document.getElementById('fileBtn').addEventListener('click', () => document.getElementById('fileInput').click());
+document.getElementById('fileInput').addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    codeInput.value = String(fr.result || '');
+    updateCount();
+    DMP.toast('اتقرأ الملف: ' + f.name, 'ok');
+  };
+  fr.onerror = () => DMP.toast('مش قادر أقرا الملف', 'danger');
+  fr.readAsText(f);
+});
+document.getElementById('pasteBtn').addEventListener('click', async () => {
+  try {
+    const t = await navigator.clipboard.readText();
+    if (!t) return DMP.toast('الحافظة فاضية', 'danger');
+    codeInput.value = t;
+    updateCount();
+  } catch (e) {
+    DMP.toast('المتصفح مش سامح باللصق — الصق بـ Ctrl+V جوه الصندوق', 'danger');
+  }
+});
+document.getElementById('clearBtn').addEventListener('click', () => {
+  codeInput.value = '';
+  updateCount();
+  document.getElementById('resultArea').innerHTML = '';
+});
+
+document.getElementById('goBtn').addEventListener('click', async () => {
+  const game = currentGame();
+  if (!game) return DMP.toast('ضيف لعبة الأول من «ألعابي»', 'danger');
+  const code = codeInput.value;
+  if (!code.trim()) return DMP.toast('الصق كود لعبتك الأول', 'danger');
+  const btn = document.getElementById('goBtn');
+  const area = document.getElementById('resultArea');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>بشتغل...';
+  area.innerHTML = `<div class="card"><div class="card-pad">
+    <div class="check ok"><span class="ic">1</span><div><b>بقرأ شكل الكود</b><div class="tiny muted">وسوم، مكتبات، canvas، iframe...</div></div></div>
+    <div class="check ok"><span class="ic">2</span><div><b>بحدد أفضل مكان للحقن</b><div class="tiny muted">وبحقن كود الإعلان</div></div></div>
+    <div class="check ok"><span class="ic">3</span><div><b>بتأكد إن كودك القديم زي ما هو</b><div class="tiny muted">بايت ببايت + السكربت مرة واحدة</div></div></div>
+  </div></div>`;
+  try {
+    const r = await DMP.api('/api/install/paste', {
+      body: { game_id: game.id, placement: document.getElementById('placeSel').value, code, filename: 'game.html' },
+    });
+    RESULT = r;
+    showResult(r);
+    DMP.toast('تم الحقن — الكود المعدل جاهز', 'ok');
+    window.scrollTo({ top: document.getElementById('resultArea').offsetTop - 20, behavior: 'smooth' });
+  } catch (e) {
+    area.innerHTML = `<div class="card"><div class="card-pad">
+      <div class="banner-bad"><b>الحقن ما اتمّش</b><div class="small" style="margin-top:6px">${DMP.esc(e.message || 'خطأ غير متوقع')}</div></div>
+      ${e.data && e.data.verification ? checksHtml(e.data.verification) : ''}
+    </div></div>`;
+    DMP.toast(e.message || 'فشل', 'danger');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'حلّل الكود وحقّن الإعلان';
+  }
+});
+
+function checksHtml(v) {
+  if (!v || !v.checks) return '';
+  return '<div style="margin-top:12px">' + v.checks.map((c) =>
+    `<div class="check ${c.ok ? 'ok' : 'bad'}"><span class="ic">${c.ok ? '✓' : '✕'}</span><div>${DMP.esc(c.label)}${c.detail ? `<div class="tiny muted">${DMP.esc(c.detail)}</div>` : ''}</div></div>`
+  ).join('') + '</div>';
+}
+
+function showResult(r) {
+  const ai = r.ai || {};
+  const aiBlock = ai.used
+    ? `<div class="check ok"><span class="ic">✨</span><div><b>تحليل بالذكاء الاصطناعي</b>
+         <div class="tiny muted">${DMP.esc(ai.model || '')} · ${ai.ms ? ai.ms + ' مللي ثانية' : ''}</div>
+         ${ai.notes ? `<div class="small" style="margin-top:4px">${DMP.esc(ai.notes)}</div>` : ''}
+       </div></div>`
+    : `<div class="check"><span class="ic">🧩</span><div><b>المحلل الهيكلي</b>
+         <div class="tiny muted">${ai.reason === 'no_key' ? 'مفيش مفتاح ذكاء اصطناعي مضبوط، فاشتغل المحلل الهيكلي — والنتيجة اتحققت آليًا.' : 'الذكاء الاصطناعي مش متاح دلوقتي (' + DMP.esc(ai.reason || '') + ')، فاشتغل المحلل الهيكلي.'}</div>
+       </div></div>`;
+
+  const risks = (r.plan && r.plan.risks && r.plan.risks.length)
+    ? `<div class="banner-bad" style="margin-top:12px"><b>خد بالك</b><ul class="small" style="margin:6px 0 0;padding-inline-start:18px">${r.plan.risks.map((x) => `<li>${DMP.esc(x)}</li>`).join('')}</ul></div>`
+    : '';
+
+  const changes = (r.changes || []).map((c) => `<li>${DMP.esc(c)}</li>`).join('');
+  const diff = (r.diff || []).map((d) => `<div class="${d.t}">${d.t === 'add' ? '+ ' : d.t === 'del' ? '- ' : ''}${DMP.esc(d.s)}</div>`).join('');
+
+  document.getElementById('resultArea').innerHTML = `
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3><span class="step-num">3</span>الكود المعدل جاهز</h3>
+        <div class="tiny muted">${(r.stats ? r.stats.bytes_in.toLocaleString('en-US') + ' → ' + r.stats.bytes_out.toLocaleString('en-US') + ' بايت' : '')}${r.stats ? ' · ' + r.stats.ms + ' مللي ثانية' : ''}</div>
+      </div>
+      <div class="card-pad">
+        <div class="banner-ok">
+          <b>✓ الحقن اتم والتحقق الآلي نجح</b>
+          <div class="small" style="margin-top:4px">كود لعبتك القديم موجود بالكامل زي ما هو، وكود الإعلان اتحط مرة واحدة بس ${DMP.esc(r.strategy_label || '')}.</div>
+        </div>
+        ${risks}
+        <div style="margin-top:14px">
+          ${aiBlock}
+          ${checksHtml(r.verification)}
+        </div>
+        <div class="field" style="margin-top:16px">
+          <label>مفتاح لعبتك (متضمّن جوه الكود)</label>
+          <div class="keybox"><span id="keyText">${DMP.esc(r.api_key || '')}</span>
+            <button class="btn btn-sm btn-ghost" id="copyKeyBtn">نسخ المفتاح</button></div>
+        </div>
+        <div class="field" style="margin-top:8px">
+          <label>التغييرات</label>
+          <ul class="small" style="margin:0;padding-inline-start:18px">${changes || '<li>مفيش تغييرات</li>'}</ul>
+        </div>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn" id="copyCodeBtn">نسخ الكود المعدل</button>
+          <button class="btn btn-ghost" id="downloadBtn">تنزيل الملف</button>
+          <a class="btn btn-ghost" href="${r.preview}" target="_blank" rel="noopener">معاينة اللعبة بعد الحقن</a>
+          <a class="btn btn-ghost" href="${r.download}">تنزيل من السجل</a>
+        </div>
+        <div class="field" style="margin-top:16px">
+          <label>الكود المعدل — استبدل بيه كود لعبتك كله</label>
+          <textarea class="code-view" id="codeView" readonly spellcheck="false"></textarea>
+        </div>
+        <div class="field" style="margin-top:10px">
+          <label>الفرق (اللي اتضاف بس)</label>
+          <div class="diff">${diff || '<div class="info">مفيش فرق</div>'}</div>
+        </div>
+        <div class="banner-ok" style="margin-top:14px">
+          <b>الخطوة الأخيرة</b>
+          <div class="small" style="margin-top:4px">افتح ملف لعبتك (على pythonanywhere أو أي استضافة)، امسح الكود القديم كله، والصق الكود المعدل مكانه، واحفظ. أول ما اللعبة تشتغل، الإعلان يظهر ${document.getElementById('placeSel').value === 'banner' ? 'في شريط تحت الشاشة' : 'في المكان اللي اخترته'}.</div>
+        </div>
+      </div>
+    </div>`;
+
+  const view = document.getElementById('codeView');
+  view.value = r.code;
+
+  document.getElementById('copyKeyBtn').addEventListener('click', () => DMP.copy(r.api_key, 'المفتاح اتنسخ'));
+  document.getElementById('copyCodeBtn').addEventListener('click', () => {
+    view.select();
+    if (navigator.clipboard) navigator.clipboard.writeText(r.code).then(() => DMP.toast('الكود اتنسخ — الصقه في ملف لعبتك', 'ok')).catch(() => document.execCommand('copy'));
+    else document.execCommand('copy');
+  });
+  document.getElementById('downloadBtn').addEventListener('click', () => {
+    const blob = new Blob([r.code], { type: 'text/html;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'game-with-ads.html';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  });
+}
+
+boot();
+</script>
+</body>
+</html>

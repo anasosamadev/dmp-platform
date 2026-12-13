@@ -17,6 +17,8 @@
     <a class="side-link" data-nav="games" href="#"><span class="ic">▶</span> <span>الألعاب</span></a>
     <a class="side-link" data-nav="money" href="#"><span class="ic">﷼</span> <span>الأرباح</span></a>
     <a class="side-link" data-nav="people" href="#"><span class="ic">☰</span> <span>العملاء</span></a>
+    <a class="side-link" data-nav="notif" href="#"><span class="ic">🔔</span> <span>الإشعارات</span><span id="notifBadge"></span></a>
+    <a class="side-link" href="/admin/settings.html"><span class="ic">✨</span> <span>إعدادات الذكاء الاصطناعي</span></a>
     <div class="side-foot">
       <div class="side-user">
         <div class="avatar" id="avatar">؟</div>
@@ -68,6 +70,14 @@
       <div class="card"><div class="card-head"><h3>المعلنون</h3></div>
         <div class="card-pad"><div class="table-wrap"><table id="advTable"></table></div></div></div>
     </section>
+    <!-- الإشعارات -->
+    <section id="secNotif" class="hidden">
+      <div class="card">
+        <div class="card-head"><h3>الإشعارات</h3>
+          <button class="btn btn-sm btn-ghost" onclick="markNotifRead()">تحديد الكل كمقروء</button></div>
+        <div class="card-pad"><div class="table-wrap"><table id="notifTable"></table></div></div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -111,13 +121,14 @@ function buildFilters() {
 }
 
 function nav(key) {
-  const map = { ov: 'secOv', req: 'secReq', games: 'secGames', money: 'secMoney', people: 'secPeople' };
-  const titles = { ov: ['نظرة عامة', 'كل حاجة في المنصة من مكان واحد.'], req: ['طلبات الإعلان', 'راجع، عدّل، اقبل، ووزّع على الألعاب.'], games: ['الألعاب', 'فعّل أو أوقف الألعاب المسجلة.'], money: ['سجل الأرباح', 'المستحق والمدفوع لكل لعبة.'], people: ['العملاء', 'أصحاب الألعاب والمعلنون.'] };
+  const map = { ov: 'secOv', req: 'secReq', games: 'secGames', money: 'secMoney', people: 'secPeople', notif: 'secNotif' };
+  const titles = { ov: ['نظرة عامة', 'كل حاجة في المنصة من مكان واحد.'], req: ['طلبات الإعلان', 'راجع، عدّل، اقبل، ووزّع على الألعاب.'], games: ['الألعاب', 'فعّل أو أوقف الألعاب المسجلة.'], money: ['سجل الأرباح', 'المستحق والمدفوع لكل لعبة.'], people: ['العملاء', 'أصحاب الألعاب والمعلنون.'], notif: ['الإشعارات', 'تسجيلات ودخول العملاء وأي حاجة محتاجة انتباهك.'] };
   Object.entries(map).forEach(([k, secId]) => document.getElementById(secId).classList.toggle('hidden', k !== key));
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === key));
   document.getElementById('pageTitle').textContent = titles[key][0];
   document.getElementById('pageSub').textContent = titles[key][1];
   if (key === 'req') loadRequests();
+  if (key === 'notif') loadNotifs();
   if (key === 'games') loadGames();
   if (key === 'money') loadMoney();
   if (key === 'people') loadPeople();
@@ -414,7 +425,47 @@ async function loadPeople() {
       <td class="tiny">${DMP.esc(r.email)}</td><td>${DMP.fmt(r.requests || r.campaigns || 0)}</td><td>${money(r.budget || 0)}</td></tr>`).join('') + '</tbody>';
 }
 
-boot();
+/* ---------- الإشعارات ---------- */
+function setNotifBadge(n) {
+  const el = document.getElementById('notifBadge');
+  if (!el) return;
+  el.textContent = n > 0 ? n : '';
+  el.style.cssText = n > 0 ? 'background:#e5484d;color:#fff;border-radius:9px;padding:1px 6px;font-size:11px;margin-inline-start:6px' : '';
+}
+
+async function loadNotifs() {
+  const d = await DMP.api('/api/notifications');
+  const rows = d.notifications || [];
+  setNotifBadge(d.unread || 0);
+  const t = document.getElementById('notifTable');
+  if (!rows.length) { t.innerHTML = '<tbody><tr><td class="muted">مفيش إشعارات لسه.</td></tr></tbody>'; return; }
+  t.innerHTML = '<thead><tr><th>الإشعار</th><th>التفاصيل</th><th>الوقت</th></tr></thead><tbody>' +
+    rows.map((n) => `<tr style="${n.read_at ? '' : 'font-weight:700'}">
+      <td class="small">${DMP.esc(n.title)}</td>
+      <td class="tiny muted">${DMP.esc(n.body || '')}</td>
+      <td class="tiny">${new Date(n.created_at).toLocaleString('ar-EG')}</td></tr>`).join('') + '</tbody>';
+}
+
+async function markNotifRead() {
+  await DMP.api('/api/notifications/read', { body: {} });
+  loadNotifs();
+}
+
+let lastUnread = null;
+async function pollNotifs() {
+  try {
+    const d = await DMP.api('/api/notifications');
+    const unread = d.unread || 0;
+    setNotifBadge(unread);
+    if (lastUnread !== null && unread > lastUnread) {
+      const latest = (d.notifications || [])[0];
+      if (latest) DMP.toast(latest.title + (latest.body ? ' — ' + latest.body : ''), 'ok');
+    }
+    lastUnread = unread;
+  } catch (e) {}
+}
+
+boot().then(() => { pollNotifs(); setInterval(pollNotifs, 20000); });
 </script>
 </body>
 </html>

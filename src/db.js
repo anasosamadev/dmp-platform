@@ -309,6 +309,13 @@ CREATE TABLE IF NOT EXISTS install_jobs (
   result_path    TEXT,
   created_at     TEXT NOT NULL
 );
+-- إعدادات المنصة (مفتاح الذكاء الاصطناعي وغيره) — بيتحفظ هنا لو مش في متغيرات البيئة
+CREATE TABLE IF NOT EXISTS app_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT,
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_install_user ON install_jobs (user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_install_game ON install_jobs (game_id, created_at);
 

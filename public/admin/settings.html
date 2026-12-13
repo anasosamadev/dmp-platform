@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إعدادات الذكاء الاصطناعي — مصمم يبقى مبرمج</title>
+<link rel="stylesheet" href="/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%235b4bff'/><text x='16' y='22' font-size='14' font-family='monospace' fill='white' text-anchor='middle'>&lt;/&gt;</text></svg>">
+<style>
+  .state { display:flex; gap:10px; align-items:center; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface-2); }
+  .dot { width:10px; height:10px; border-radius:50%; flex:none; }
+  .dot.on { background:#12b76a; box-shadow:0 0 0 3px rgba(18,183,106,.15); }
+  .dot.off { background:#e5484d; box-shadow:0 0 0 3px rgba(229,72,77,.15); }
+  .secret { direction:ltr; text-align:left; font-family:var(--mono); }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="side side-dark">
+    <a class="logo" href="/"><span class="logo-mark"><span>&lt;/&gt;</span></span> مصمم يبقى مبرمج</a>
+    <div class="tiny muted" style="padding:0 12px 10px;font-weight:700">لوحة الإدارة</div>
+    <a class="side-link" href="/admin/dashboard.html"><span class="ic">◔</span> <span>نظرة عامة واللوحة</span></a>
+    <a class="side-link active" href="/admin/settings.html"><span class="ic">✨</span> <span>إعدادات الذكاء الاصطناعي</span></a>
+    <div class="side-foot">
+      <div class="side-user">
+        <div class="avatar" id="avatar">؟</div>
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:13.5px" id="userName">—</div>
+          <div class="tiny muted" id="userEmail">—</div>
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px" onclick="DMP.logout()">خروج</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="page-head">
+      <div><h1>إعدادات الذكاء الاصطناعي</h1>
+        <p>المفتاح ده بيخلي النظام يحلل كود اللعبة قبل ما يحقن الإعلان. المفتاح بيتحفظ على السيرفر ومش بيظهر تاني بعد الحفظ.</p></div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h3>حالة التحليل الذكي</h3></div>
+      <div class="card-pad">
+        <div class="state" id="stateBox"><span class="dot off" id="stateDot"></span>
+          <div><b id="stateTitle">—</b><div class="tiny muted" id="stateSub">—</div></div>
+        </div>
+        <div class="tiny muted" style="margin-top:10px">
+          لو المفتاح مش مضبوط، المنصة بتشتغل بمحلل هيكلي (بدون AI) والحقن والتحقق شغالين عادي — بس من غير قراءة ذكية للكود.
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>ضبط المفتاح</h3></div>
+      <div class="card-pad">
+        <div class="field">
+          <label>مفتاح OpenAI (sk-...)</label>
+          <input class="input secret" id="keyInput" type="password" autocomplete="off" placeholder="sk-...">
+          <div class="tiny muted" style="margin-top:6px">بيتجرب قبل الحفظ. لو رفض، اتأكد إن المفتاح صح وإن الحساب فيه رصيد.</div>
+        </div>
+        <div class="field">
+          <label>الموديل</label>
+          <input class="input secret" id="modelInput" type="text" autocomplete="off" placeholder="gpt-4o-mini">
+          <div class="tiny muted" style="margin-top:6px">الافتراضي gpt-4o-mini — رخيص وسريع وكافي لتحليل الكود.</div>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="btn" id="saveBtn">احفظ واختبر المفتاح</button>
+          <button class="btn btn-ghost" id="testBtn">اختبر المفتاح المكتوب</button>
+          <button class="btn btn-ghost" id="clearBtn">امسح المفتاح</button>
+        </div>
+        <div id="msg" class="small" style="margin-top:12px"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="/js/ui.js"></script>
+<script>
+async function boot() {
+  const user = await DMP.requireUser('admin');
+  if (!user) return;
+  document.getElementById('userName').textContent = user.name;
+  document.getElementById('userEmail').textContent = user.email;
+  document.getElementById('avatar').textContent = DMP.initials(user.name);
+  await load();
+}
+
+async function load() {
+  const d = await DMP.api('/api/admin/ai-settings');
+  const ai = d.ai || {};
+  const dot = document.getElementById('stateDot');
+  dot.className = 'dot ' + (ai.configured ? 'on' : 'off');
+  document.getElementById('stateTitle').textContent = ai.configured ? 'التحليل الذكي مفعّل' : 'التحليل الذكي مش مفعّل';
+  document.getElementById('stateSub').textContent = ai.configured
+    ? 'الموديل: ' + (ai.model || '—') + ' · المفتاح: ' + (ai.key_hint || '—') + ' · المصدر: ' + (ai.source === 'env' ? 'متغيرات البيئة' : 'إعدادات اللوحة')
+    : 'مفيش مفتاح محفوظ — النظام بيشتغل بالمحلل الهيكلي.';
+  document.getElementById('modelInput').value = ai.model || 'gpt-4o-mini';
+}
+
+function showMsg(html, ok) {
+  document.getElementById('msg').innerHTML = `<div class="state" style="border-color:${ok ? '#b8e6cf' : '#f3c9c2'};background:${ok ? '#f1fbf6' : '#fdf3f1'}">${html}</div>`;
+}
+
+document.getElementById('saveBtn').addEventListener('click', async () => {
+  const api_key = document.getElementById('keyInput').value.trim();
+  const model = document.getElementById('modelInput').value.trim();
+  if (!api_key) return DMP.toast('الصق المفتاح الأول', 'danger');
+  const btn = document.getElementById('saveBtn');
+  btn.disabled = true; btn.textContent = 'بختبر المفتاح...';
+  try {
+    const d = await DMP.api('/api/admin/ai-settings', { body: { api_key, model } });
+    document.getElementById('keyInput').value = '';
+    await load();
+    showMsg('<b>تم الحفظ ✓</b> المفتاح اتحفظ واتجرب بنجاح.', true);
+    DMP.toast('المفتاح اتحفظ', 'ok');
+  } catch (e) {
+    showMsg('<b>المفتاح ما اتحفظش</b><div class="tiny muted" style="margin-top:4px">' + DMP.esc(e.message || '') + '</div>', false);
+  } finally {
+    btn.disabled = false; btn.textContent = 'احفظ واختبر المفتاح';
+  }
+});
+
+document.getElementById('testBtn').addEventListener('click', async () => {
+  const api_key = document.getElementById('keyInput').value.trim();
+  const model = document.getElementById('modelInput').value.trim();
+  if (!api_key) return DMP.toast('الصق المفتاح الأول', 'danger');
+  const btn = document.getElementById('testBtn');
+  btn.disabled = true; btn.textContent = 'بختبر...';
+  try {
+    // الاختبار بيحفظ المفتاح لو نجح — عشان كده بنستخدم نفس المسار
+    const d = await DMP.api('/api/admin/ai-settings', { body: { api_key, model } });
+    await load();
+    showMsg('<b>المفتاح شغال ✓</b> واتحفظ.', true);
+  } catch (e) {
+    showMsg('<b>المفتاح مش شغال</b><div class="tiny muted" style="margin-top:4px">' + DMP.esc(e.message || '') + '</div>', false);
+  } finally {
+    btn.disabled = false; btn.textContent = 'اختبر المفتاح المكتوب';
+  }
+});
+
+document.getElementById('clearBtn').addEventListener('click', async () => {
+  if (!confirm('تمسح مفتاح الذكاء الاصطناعي؟')) return;
+  await DMP.api('/api/admin/ai-settings', { body: { clear: true } });
+  await load();
+  showMsg('<b>اتمسح</b> النظام رجع للمحلل الهيكلي.', true);
+});
+
+boot();
+</script>
+</body>
+</html>

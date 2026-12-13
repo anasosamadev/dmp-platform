@@ -14,6 +14,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { unzip, zip } = require('./zip');
 const installer = require('./installer');
+const injector = require('./inject');
+const ai = require('./ai');
 const {
   db,
   ROOT,
@@ -307,6 +309,10 @@ POST('/api/auth/register', async ({ req, res, body }) => {
   ).run(id, email, name, company, phone, hash, salt, role, 'active', nowISO());
 
   const { csrf } = createSession(id, req, res, 'client');
+  notifyAdmins(
+    'حساب جديد: ' + name,
+    (role === 'advertiser' ? 'معلن جديد' + (company ? ' — ' + company : '') : 'صاحب لعبة جديد') + ' — ' + email
+  );
   sendJSON(res, 201, { ok: true, user: userById(id), scope: 'client', csrf });
 });
 
@@ -328,6 +334,11 @@ POST('/api/auth/login', async ({ req, res, body }) => {
     return sendJSON(res, 403, { error: 'use_admin_portal', message: 'حساب الإدارة بيدخل من بوابة الإدارة.' });
 
   const { csrf } = createSession(row.id, req, res, scope);
+  if (row.role !== 'admin')
+    notifyAdmins(
+      'دخول: ' + row.name,
+      (row.role === 'advertiser' ? 'معلن' : 'صاحب لعبة') + ' — ' + row.email
+    );
   sendJSON(res, 200, { ok: true, user: userById(row.id), scope, csrf });
 });
 
@@ -418,12 +429,32 @@ function requireRole(res, user, role) {
 }
 
 /** إنشاء إشعار لمستخدم */
-function notify(userId, type, title, body, extra) {
-  extra = extra || {};
+function notify(userId, type, title, body, extra) {  extra = extra || {};
   try {
     db.prepare(
       'INSERT INTO notifications (id, user_id, type, title, body, request_id, game_id, created_at) VALUES (?,?,?,?,?,?,?,?)'
     ).run(uid('ntf_'), userId, type, title, body || null, extra.request_id || null, extra.game_id || null, nowISO());
+  } catch (e) {}
+}
+
+/** إشعار لكل حساب إدارة + ويبهوك اختياري (لو NOTIFY_WEBHOOK_URL مضبوط) */
+function notifyAdmins(title, body, extra) {
+  let admins = [];
+  try {
+    admins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND status = 'active'").all();
+  } catch (e) {
+    admins = [];
+  }
+  for (const a of admins) notify(a.id, 'admin_alert', title, body, extra || {});
+  const hook = String(process.env.NOTIFY_WEBHOOK_URL || '').trim();
+  if (!hook) return;
+  try {
+    fetch(hook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: title + (body ? ' — ' + body : ''), title, body: body || '' }),
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => {});
   } catch (e) {}
 }
 
@@ -982,6 +1013,8 @@ POST('/api/notifications/read', async ({ res, user, body }) => {
 const INSTALL_DIR = path.join(DATA_DIR, 'installs');
 fs.mkdirSync(INSTALL_DIR, { recursive: true });
 const MAX_INSTALL_BYTES = 8 * 1024 * 1024;
+/** سقف كود اللصق — لعبة كاملة بملف واحد */
+const MAX_PASTE_BYTES = 6 * 1024 * 1024;
 
 function pickMainHtml(names) {
   const lower = names.map((n) => n.toLowerCase());
@@ -1177,6 +1210,153 @@ POST('/api/install/jobs/:id/rollback', async ({ res, user, params }) => {
   if (!row) return sendJSON(res, 404, { error: 'not_found' });
   db.prepare("UPDATE install_jobs SET status = 'rolled_back' WHERE id = ?").run(row.id);
   sendJSON(res, 200, { ok: true, original: '/api/install/jobs/' + row.id + '/original' });
+});
+
+/* ------------------------------------------------------------------ */
+/* الحقن الذكي بالذكاء الاصطناعي (لصق الكود)                            */
+/* ------------------------------------------------------------------ */
+function aiSummary(r) {
+  return {
+    used: !!r.used,
+    model: r.model || null,
+    source: r.source || null,
+    ms: r.ms || null,
+    reason: r.reason || null,
+    error: r.error || null,
+    suggested: (r.plan && r.plan.recommended_insert) || null,
+    notes: (r.plan && r.plan.notes) || null,
+    risks: (r.plan && r.plan.risks) || [],
+  };
+}
+
+POST('/api/install/paste', async ({ req, res, user, body }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  if (!rateLimit('paste:' + user.id, 40, 3600_000))
+    return sendJSON(res, 429, { error: 'too_many_requests', message: 'عمليات حقن كتير في وقت قصير. جرب بعد شوية.' });
+
+  const game = db.prepare('SELECT * FROM games WHERE id = ? AND user_id = ?').get(String(body.game_id || ''), user.id);
+  if (!game) return sendJSON(res, 404, { error: 'game_not_found', message: 'اختار لعبة من ألعابك.' });
+  const placement = String(body.placement || 'banner');
+  if (!placementByKey(placement)) return sendJSON(res, 400, { error: 'placement_invalid', message: 'الموضع مش معروف.' });
+
+  const code = String(body.code == null ? '' : body.code);
+  if (!code.trim()) return sendJSON(res, 400, { error: 'code_missing', message: 'الصق كود لعبتك الأول.' });
+  if (Buffer.byteLength(code) > MAX_PASTE_BYTES)
+    return sendJSON(res, 413, { error: 'code_too_large', message: 'الكود كبير أوي — الحد 6 ميجا.' });
+
+  const started = Date.now();
+  const structure = injector.structureOf(code);
+  const aiResult = await ai.analyze({ code, structure, placement, gameName: game.name });
+  const plan = injector.plan(structure, aiResult.used ? aiResult.plan : null, aiResult.used);
+  const opts = { baseUrl: baseUrlOf(req), apiKey: game.api_key, placement, strategy: plan.strategy };
+
+  let injection;
+  try {
+    injection = injector.inject(code, opts);
+  } catch (e) {
+    return sendJSON(res, 500, { error: 'inject_failed', message: 'الحقن فشل: ' + (e.message || 'خطأ غير متوقع') });
+  }
+
+  const verification = injector.validate(code, injection.code, injection, opts);
+  if (!verification.ok) {
+    const failed = verification.checks.filter((c) => !c.ok).map((c) => c.label);
+    return sendJSON(res, 422, {
+      error: 'verification_failed',
+      message: 'التحقق الآلي رفض الناتج فمش هنسلّمه: ' + failed.join('، '),
+      verification,
+      plan,
+      ai: aiSummary(aiResult),
+    });
+  }
+
+  const filename = String(body.filename || '').trim() || 'game.html';
+  const id = uid('inst_');
+  const dir = path.join(INSTALL_DIR, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const safeName = filename.replace(/[^\w.\-]+/g, '_').slice(-80) || 'original.html';
+  const originalPath = path.join(dir, safeName);
+  const resultPath = path.join(dir, 'with-ads.html');
+  fs.writeFileSync(originalPath, code, 'utf8');
+  fs.writeFileSync(resultPath, injection.code, 'utf8');
+
+  const diff = installer.diffLines(code, injection.code);
+  db.prepare(
+    `INSERT INTO install_jobs (id, user_id, game_id, filename, kind, placement, mode, status, files_count, injected_count, changes_json, diff_json, original_path, result_path, created_at)
+     VALUES (?,?,?,?, 'paste', ?, 'main', 'done', 1, 1, ?, ?, ?, ?, ?)`
+  ).run(
+    id, user.id, game.id, filename, placement,
+    JSON.stringify(injection.changes), JSON.stringify(diff),
+    originalPath, resultPath, nowISO()
+  );
+
+  sendJSON(res, 200, {
+    ok: true,
+    job: installJobView(db.prepare('SELECT * FROM install_jobs WHERE id = ?').get(id), false),
+    game: { id: game.id, name: game.name, status: game.status },
+    api_key: game.api_key,
+    code: injection.code,
+    strategy: plan.strategy,
+    strategy_label: plan.strategy_label,
+    plan,
+    ai: aiSummary(aiResult),
+    verification,
+    changes: injection.changes,
+    diff,
+    stats: {
+      bytes_in: structure.bytes,
+      bytes_out: Buffer.byteLength(injection.code),
+      added: verification.inserted_bytes,
+      lines_in: structure.lines,
+      ms: Date.now() - started,
+    },
+    preview: '/api/install/jobs/' + id + '/preview',
+    download: '/api/install/jobs/' + id + '/download',
+    original: '/api/install/jobs/' + id + '/original',
+  });
+});
+
+/** معاينة اللعبة بعد الحقن (HTML متسربل في sandbox عشان مايقدرش يلمس جلسة المنصة) */
+GET('/api/install/jobs/:id/preview', async ({ res, user, params }) => {
+  if (!requireRole(res, user, 'publisher')) return;
+  const row = db.prepare('SELECT * FROM install_jobs WHERE id = ? AND user_id = ?').get(params.id, user.id);
+  if (!row || !row.result_path || !fs.existsSync(row.result_path))
+    return sendJSON(res, 404, { error: 'file_missing', message: 'الملف مش موجود.' });
+  send(res, 200, fs.readFileSync(row.result_path), {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Content-Security-Policy': "sandbox allow-scripts allow-popups allow-forms allow-modals",
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* إعدادات الذكاء الاصطناعي (لوحة الإدارة)                              */
+/* ------------------------------------------------------------------ */
+GET('/api/admin/ai-settings', async ({ res, user }) => {
+  if (!requireRole(res, user, 'admin')) return;
+  sendJSON(res, 200, { ok: true, ai: ai.publicConfig() });
+});
+
+POST('/api/admin/ai-settings', async ({ res, user, body }) => {
+  if (!requireRole(res, user, 'admin')) return;
+  const key = String(body.api_key || '').trim();
+  const model = String(body.model || '').trim();
+  if (body.clear === true) {
+    ai.setSetting('ai_api_key', null);
+    return sendJSON(res, 200, { ok: true, ai: ai.publicConfig() });
+  }
+  if (key) {
+    const test = await ai.testKey(key, model || ai.publicConfig().model);
+    if (!test.ok)
+      return sendJSON(res, 400, {
+        error: 'key_test_failed',
+        message: 'المفتاح مش شغال فمش هنحفظه: ' + (test.error || 'خطأ غير معروف'),
+        test,
+      });
+  }
+  if (key) ai.setSetting('ai_api_key', key);
+  if (model) ai.setSetting('ai_model', model);
+  sendJSON(res, 200, { ok: true, ai: ai.publicConfig() });
 });
 
 GET('/api/admin/overview', async ({ res, user }) => {
@@ -2036,7 +2216,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     const hasJsonBody = mutating && String(req.headers['content-type'] || '').includes('application/json');
-    const body = hasJsonBody ? await readJSON(req) : {};
+    // الحقن باللصق: الكود ممكن يكون كبير (لعبة كاملة)، فالسقف أعلى على المسار ده بس
+    const jsonLimit = pathname === '/api/install/paste' ? MAX_PASTE_BYTES : 512 * 1024;
+    const body = hasJsonBody ? await readJSON(req, jsonLimit) : {};
 
     await found.handler({ req, res, params, query: url.searchParams, body, user, session, pathname });
   } catch (err) {
