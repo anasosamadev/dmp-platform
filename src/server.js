@@ -1391,6 +1391,25 @@ POST('/api/admin/ai-settings', async ({ res, user, body }) => {
   sendJSON(res, 200, { ok: true, ai: ai.publicConfig() });
 });
 
+/** تغيير باسورد الأدمن (من صفحة الإعدادات) — بيقفل أي جلسات تانية */
+POST('/api/admin/password', async ({ res, user, body, session }) => {
+  if (!requireRole(res, user, 'admin')) return;
+  const pwd = String(body.new_password || '');
+  const confirm = String(body.confirm_password === undefined ? pwd : body.confirm_password);
+  if (pwd.length < 10)
+    return sendJSON(res, 400, { error: 'password_short', message: 'الباسورد لازم ١٠ حروف على الأقل.' });
+  if (pwd !== confirm)
+    return sendJSON(res, 400, { error: 'password_mismatch', message: 'الباسوردين مش زي بعض.' });
+  if (pwd === String(body.current_password || ''))
+    return sendJSON(res, 400, { error: 'password_same', message: 'ده نفس الباسورد الحالي.' });
+  const { salt, hash } = hashPassword(pwd);
+  db.prepare('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?').run(hash, salt, user.id);
+  if (session && session.token)
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(user.id, session.token);
+  else db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+  sendJSON(res, 200, { ok: true, message: 'الباسورد اتغير، وأي جلسة تانية اتقفلت.' });
+});
+
 GET('/api/admin/overview', async ({ res, user }) => {
   if (!requireRole(res, user, 'admin')) return;
   const today = new Date().toISOString().slice(0, 10);
