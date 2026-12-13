@@ -13,7 +13,9 @@
   "engines": {
     "node": ">=22.13.0"
   },
-  "dependencies": {},
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
   "devDependencies": {
     "puppeteer-core": "^23.11.1"
   }

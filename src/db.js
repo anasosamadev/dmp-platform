@@ -7,16 +7,21 @@
  *   معلن يقدّم طلب إعلان → الإدارة تراجعه وتعدّله أو ترفضه → توزّعه على الألعاب
  *   كل لعبة لها قاعدة أرباح (نسبة أو مبلغ ثابت لكل ظهور/نقرة) → سجل أرباح مستحق/مدفوع
  *
- * SQLite مدمجة في Node (node:sqlite) — مفيش أي اعتماد خارجي.
+ * التخزين: DATABASE_URL (Postgres مستضاف: Neon / Supabase / أي Postgres) —
+ * ولو مش موجود، SQLite مدمجة في Node (node:sqlite) للتشغيل المحلي.
+ * الاتنين بنفس واجهة الاستعلامات المتزامنة، فباقي الكود ما بيفرقش.
  */
 let DatabaseSync;
-try {
-  ({ DatabaseSync } = require('node:sqlite'));
-} catch (err) {
-  console.error('\n[node:sqlite] إصدار Node اللي شغال (' + process.version + ') مفيهوش وحدة SQLite المدمجة.');
-  console.error('الحل: شغّل المنصة على Node 24 أو أحدث (أو Node 22.5+ مع العلم --experimental-sqlite).');
-  console.error('على Render: ضيف متغير بيئة NODE_VERSION=24.11.1 وأعد النشر.\n');
-  process.exit(1);
+function loadSqlite() {
+  if (DatabaseSync !== undefined) return DatabaseSync;
+  try {
+    ({ DatabaseSync } = require('node:sqlite'));
+  } catch (err) {
+    console.error('\n[node:sqlite] إصدار Node اللي شغال (' + process.version + ') مفيهوش وحدة SQLite المدمجة.');
+    console.error('الحل: شغّل المنصة على Node 24 أو أحدث، أو حط DATABASE_URL لـPostgres.\n');
+    process.exit(1);
+  }
+  return DatabaseSync;
 }
 const fs = require('node:fs');
 const path = require('node:path');
@@ -54,9 +59,20 @@ const DB_PATH_FILE = DB_FILE || path.join(DATA_DIR, 'dmp.db');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-const db = new DatabaseSync(DB_PATH_FILE);
-db.exec('PRAGMA journal_mode = WAL');
-db.exec('PRAGMA foreign_keys = ON');
+/** رابط Postgres — لو موجود، كل البيانات بتتحفظ في قاعدة مستضافة (مش بتتمسح مع النشر) */
+const DATABASE_URL = String(process.env.DATABASE_URL || '').trim();
+const DB_DRIVER = DATABASE_URL ? 'postgres' : 'sqlite';
+
+let db;
+if (DATABASE_URL) {
+  const { createPgSync } = require('./pg-sync');
+  db = createPgSync(DATABASE_URL);
+} else {
+  const SQLite = loadSqlite();
+  db = new SQLite(DB_PATH_FILE);
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA foreign_keys = ON');
+}
 
 /* ------------------------------------------------------------------ */
 /* ترحيل قاعدة بيانات قديمة (تطبيقات/حملات) للشكل الجديد (ألعاب/طلبات) */
@@ -309,6 +325,14 @@ CREATE TABLE IF NOT EXISTS install_jobs (
   result_path    TEXT,
   created_at     TEXT NOT NULL
 );
+-- ملفات محفوظة في قاعدة البيانات (صور الإعلانات وملفات التركيب) — عشان تفضل بعد أي إعادة نشر
+CREATE TABLE IF NOT EXISTS file_blobs (
+  id         TEXT PRIMARY KEY,
+  mime       TEXT,
+  bytes      BYTEA,
+  created_at TEXT NOT NULL
+);
+
 -- إعدادات المنصة (مفتاح الذكاء الاصطناعي وغيره) — بيتحفظ هنا لو مش في متغيرات البيئة
 CREATE TABLE IF NOT EXISTS app_settings (
   key        TEXT PRIMARY KEY,
@@ -440,6 +464,7 @@ function earningModeByKey(key) {
 
 module.exports = {
   db,
+  DB_DRIVER,
   ROOT,
   PLATFORM_SHARE_PERCENT,
   DATA_DIR,

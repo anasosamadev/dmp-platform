@@ -18,6 +18,7 @@ const injector = require('./inject');
 const ai = require('./ai');
 const {
   db,
+  DB_DRIVER,
   ROOT,
   PLATFORM_SHARE_PERCENT,
   UPLOAD_DIR,
@@ -1008,6 +1009,40 @@ POST('/api/notifications/read', async ({ res, user, body }) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* ملفات في قاعدة البيانات (صور + ملفات التركيب) — بتفضل بعد إعادة النشر */
+/* ------------------------------------------------------------------ */
+function saveBlob(bytes, mime) {
+  const id = 'blob_' + crypto.randomBytes(12).toString('hex');
+  db.prepare('INSERT INTO file_blobs (id, mime, bytes, created_at) VALUES (?,?,?,?)').run(
+    id,
+    mime || null,
+    Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes),
+    nowISO()
+  );
+  return id;
+}
+
+function readBlob(id) {
+  if (!id) return null;
+  const row = db.prepare('SELECT mime, bytes FROM file_blobs WHERE id = ?').get(String(id));
+  if (!row) return null;
+  const raw = row.bytes;
+  const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw || '');
+  return { mime: row.mime || 'application/octet-stream', bytes };
+}
+
+/** مسار ملف التركيب: إما db:<blob> (الطبيعي) أو مسار على القرص (نسخ قديمة) */
+function readJobBytes(row, which) {
+  const p = which === 'original' ? row.original_path : row.result_path;
+  if (!p) return null;
+  if (String(p).startsWith('db:')) {
+    const b = readBlob(String(p).slice(3));
+    return b ? b.bytes : null;
+  }
+  return fs.existsSync(p) ? fs.readFileSync(p) : null;
+}
+
+/* ------------------------------------------------------------------ */
 /* التركيب التلقائي لكود الإعلانات                                      */
 /* ------------------------------------------------------------------ */
 const INSTALL_DIR = path.join(DATA_DIR, 'installs');
@@ -1116,10 +1151,8 @@ POST('/api/install', async ({ req, res, user, body }) => {
     return sendJSON(res, 400, { error: 'install_failed', message: 'التركيب فشل: ' + (e.message || 'ملف غير مدعوم') });
   }
 
-  const originalPath = path.join(dir, originalName);
-  const resultPath = path.join(dir, resultName);
-  fs.writeFileSync(originalPath, originalBuf);
-  fs.writeFileSync(resultPath, resultBuf);
+  const originalPath = 'db:' + saveBlob(originalBuf, isZip ? 'application/zip' : 'text/html; charset=utf-8');
+  const resultPath = 'db:' + saveBlob(resultBuf, isZip ? 'application/zip' : 'text/html; charset=utf-8');
 
   db.prepare(
     `INSERT INTO install_jobs (id, user_id, game_id, filename, kind, placement, mode, status, files_count, injected_count, changes_json, diff_json, original_path, result_path, created_at)
@@ -1180,10 +1213,11 @@ GET('/api/install/jobs/:id', async ({ res, user, params }) => {
 
 function sendJobFile(res, row, which) {
   const p = which === 'original' ? row.original_path : row.result_path;
-  if (!p || !fs.existsSync(p)) return sendJSON(res, 404, { error: 'file_missing', message: 'الملف مش موجود على السيرفر.' });
-  const name = path.basename(p);
-  const type = /\.zip$/i.test(name) ? 'application/zip' : 'text/html; charset=utf-8';
-  send(res, 200, fs.readFileSync(p), {
+  const bytes = readJobBytes(row, which);
+  if (!bytes) return sendJSON(res, 404, { error: 'file_missing', message: 'الملف مش موجود على السيرفر.' });
+  const name = row.filename ? (which === 'original' ? row.filename : 'with-ads-' + row.filename) : path.basename(String(p));
+  const type = row.kind === 'zip' ? 'application/zip' : 'text/html; charset=utf-8';
+  send(res, 200, bytes, {
     'Content-Type': type,
     'Content-Disposition': 'attachment; filename="' + encodeURIComponent(name) + '"',
     'Cache-Control': 'no-store',
@@ -1274,10 +1308,8 @@ POST('/api/install/paste', async ({ req, res, user, body }) => {
   const dir = path.join(INSTALL_DIR, id);
   fs.mkdirSync(dir, { recursive: true });
   const safeName = filename.replace(/[^\w.\-]+/g, '_').slice(-80) || 'original.html';
-  const originalPath = path.join(dir, safeName);
-  const resultPath = path.join(dir, 'with-ads.html');
-  fs.writeFileSync(originalPath, code, 'utf8');
-  fs.writeFileSync(resultPath, injection.code, 'utf8');
+  const originalPath = 'db:' + saveBlob(Buffer.from(code, 'utf8'), 'text/html; charset=utf-8');
+  const resultPath = 'db:' + saveBlob(Buffer.from(injection.code, 'utf8'), 'text/html; charset=utf-8');
 
   const diff = installer.diffLines(code, injection.code);
   db.prepare(
@@ -1319,9 +1351,9 @@ POST('/api/install/paste', async ({ req, res, user, body }) => {
 GET('/api/install/jobs/:id/preview', async ({ res, user, params }) => {
   if (!requireRole(res, user, 'publisher')) return;
   const row = db.prepare('SELECT * FROM install_jobs WHERE id = ? AND user_id = ?').get(params.id, user.id);
-  if (!row || !row.result_path || !fs.existsSync(row.result_path))
-    return sendJSON(res, 404, { error: 'file_missing', message: 'الملف مش موجود.' });
-  send(res, 200, fs.readFileSync(row.result_path), {
+  const bytes = row ? readJobBytes(row, 'result') : null;
+  if (!bytes) return sendJSON(res, 404, { error: 'file_missing', message: 'الملف مش موجود.' });
+  send(res, 200, bytes, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Frame-Options': 'SAMEORIGIN',
@@ -1910,9 +1942,9 @@ POST('/api/upload', async ({ req, res, user }) => {
   if (file.data.length > 2 * 1024 * 1024)
     return sendJSON(res, 413, { error: 'too_large', message: 'أقصى حجم 2 ميجا.' });
 
-  const name = `${crypto.randomBytes(10).toString('hex')}.${ext.toLowerCase()}`;
-  fs.writeFileSync(path.join(UPLOAD_DIR, name), file.data);
-  sendJSON(res, 201, { ok: true, url: '/uploads/' + name, bytes: file.data.length });
+  const blobId = saveBlob(file.data, file.type || 'image/' + ext.toLowerCase());
+  const name = `${blobId}.${ext.toLowerCase()}`;
+  sendJSON(res, 201, { ok: true, url: '/uploads/' + name, bytes: file.data.length, blob: blobId });
 });
 
 /* ------------------------------------------------------------------ */
@@ -1934,15 +1966,18 @@ function absolutize(req, url) {
  * وبعدها اختيار عشوائي مرجّح بالوزن اللي الإدارة حددته.
  */
 function pickCampaign(game, placement) {
-  const rows = db
-    .prepare(
-      `SELECT ca.id AS placement_id, ca.weight, c.*
-       FROM ad_placements ca JOIN ad_requests c ON c.id = ca.request_id
-       WHERE ca.game_id = ? AND ca.status = 'active'
-         AND c.status IN ('approved','in_distribution')
-         AND (? IS NULL OR c.placement = ?)`
-    )
-    .all(game.id, placement, placement);
+  // (Postgres مش بيعرف يستنتج نوع البارامتر في "? IS NULL"، فبنبني الشرط على حسب الطلب)
+  let sql =
+    `SELECT ca.id AS placement_id, ca.weight, c.*
+     FROM ad_placements ca JOIN ad_requests c ON c.id = ca.request_id
+     WHERE ca.game_id = ? AND ca.status = 'active'
+       AND c.status IN ('approved','in_distribution')`;
+  const args = [game.id];
+  if (placement) {
+    sql += ' AND c.placement = ?';
+    args.push(placement);
+  }
+  const rows = db.prepare(sql).all(...args);
   if (!rows.length) return null;
   const total = rows.reduce((s, r) => s + Math.max(1, Number(r.weight) || 1), 0);
   let r = Math.random() * total;
@@ -2131,6 +2166,18 @@ function serveStatic(req, res, pathname) {
     const sub = prefix === '/' ? rel : rel.slice(prefix.length - 1);
     const file = path.resolve(dir, '.' + (sub.startsWith('/') ? sub : '/' + sub));
     if (!file.startsWith(path.resolve(dir))) continue;
+    // صور الإعلانات محفوظة في قاعدة البيانات: /uploads/<blob>.<ext>
+    if (prefix === '/uploads/') {
+      const base = path.basename(rel).replace(/\.[a-z0-9]+$/i, '');
+      const blob = readBlob(base);
+      if (blob) {
+        send(res, 200, blob.bytes, {
+          'Content-Type': blob.mime,
+          'Cache-Control': 'public, max-age=86400',
+        });
+        return true;
+      }
+    }
     let target = file;
     if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
       // روابط من غير .html:  /client/login  →  /client/login.html
@@ -2178,7 +2225,7 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       uptime_seconds: Math.round(process.uptime()),
       node: process.version,
-      db: 'sqlite',
+      db: DB_DRIVER,
     });
   }
 
